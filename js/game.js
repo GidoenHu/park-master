@@ -64,10 +64,18 @@ export class Game {
   _setupClicks() {
     this.canvas.addEventListener('click', (e) => {
       const rect = this.canvas.getBoundingClientRect();
-      // 渲染在 CSS 像素空间（ctx 已被 dpr scale），所以点击坐标也用 CSS 像素
       const cx = e.clientX - rect.left;
       const cy = e.clientY - rect.top;
       this._handleClick(cx, cy);
+    });
+
+    // 鼠标追踪（用于 hover 效果）
+    this.canvas.addEventListener('mousemove', (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      this.renderer.updateMouse(e.clientX - rect.left, e.clientY - rect.top);
+    });
+    this.canvas.addEventListener('mouseleave', () => {
+      this.renderer.updateMouse(-1, -1);
     });
   }
 
