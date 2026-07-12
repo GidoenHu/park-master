@@ -242,7 +242,21 @@ export class MapEditor {
     let fx = startX + tools.length * (btnW + gap) + 15;
     const fns = [
       { label: '▶ 测试', w: 60, action: () => this.onTest && this.onTest(this.exportLevel()) },
-      { label: '💾 保存', w: 66, action: () => { this.save(); alert('地图已保存！'); } },
+      { label: '💾 保存', w: 66, action: () => {
+        if (!this._mapId) {
+          const name = prompt('地图名称：', this.mapName);
+          if (!name) return;
+          this.mapName = name;
+        }
+        this.save();
+        alert(`「${this.mapName}」已保存！`);
+      }},
+      { label: '📄 新建', w: 60, action: () => {
+        if (this.walls.length + this.parkingSpots.length + this.parkedCars.length + this.cones.length > 0) {
+          if (!confirm('当前地图未保存，确定新建？')) return;
+        }
+        this.newMap();
+      }},
       { label: '清空', w: 46, action: () => { if (confirm('清空所有元素？')) { this.walls=[]; this.parkingSpots=[]; this.parkedCars=[]; this.cones=[]; this.activeElement=null; } } },
       { label: '← 返回', w: 56, action: () => { this.save(); this.onBack && this.onBack(); } },
     ];
@@ -393,10 +407,20 @@ export class MapEditor {
     };
   }
 
-  // ---- 保存/加载 ----
+  // ---- 保存/加载（多地图支持）----
 
+  // 获取所有自定义地图列表
+  static getAllMaps() {
+    try {
+      const raw = localStorage.getItem('carpark_custom_maps');
+      return raw ? JSON.parse(raw) : [];
+    } catch (e) { return []; }
+  }
+
+  // 保存当前地图
   save() {
-    const data = {
+    const mapData = {
+      id: this._mapId || Date.now(),
       name: this.mapName,
       mapWidth: this.mapWidth,
       mapHeight: this.mapHeight,
@@ -405,25 +429,52 @@ export class MapEditor {
       parkedCars: this.parkedCars,
       cones: this.cones,
       playerStart: this.playerStart,
+      savedAt: new Date().toISOString(),
     };
-    try { localStorage.setItem('carpark_custom_map', JSON.stringify(data)); } catch (e) {}
+
+    const maps = MapEditor.getAllMaps();
+    const existIdx = maps.findIndex(m => m.id === mapData.id);
+    if (existIdx >= 0) {
+      maps[existIdx] = mapData;
+    } else {
+      maps.push(mapData);
+    }
+    this._mapId = mapData.id;
+
+    try { localStorage.setItem('carpark_custom_maps', JSON.stringify(maps)); } catch (e) {}
   }
 
-  load() {
-    try {
-      const raw = localStorage.getItem('carpark_custom_map');
-      if (!raw) return false;
-      const d = JSON.parse(raw);
-      this.mapName = d.name || '自定义地图';
-      this.mapWidth = d.mapWidth || 700;
-      this.mapHeight = d.mapHeight || 550;
-      this.walls = d.walls || [];
-      this.parkingSpots = d.parkingSpots || [];
-      this.parkedCars = d.parkedCars || [];
-      this.cones = d.cones || [];
-      this.playerStart = d.playerStart || { x: 100, y: 100, angle: 0 };
-      return true;
-    } catch (e) { return false; }
+  // 加载指定地图
+  loadMap(mapData) {
+    this._mapId = mapData.id;
+    this.mapName = mapData.name || '自定义地图';
+    this.mapWidth = mapData.mapWidth || 700;
+    this.mapHeight = mapData.mapHeight || 550;
+    this.walls = mapData.walls || [];
+    this.parkingSpots = mapData.parkingSpots || [];
+    this.parkedCars = mapData.parkedCars || [];
+    this.cones = mapData.cones || [];
+    this.playerStart = mapData.playerStart || { x: 100, y: 100, angle: 0 };
+  }
+
+  // 新建空白地图
+  newMap() {
+    this._mapId = null;
+    this.mapName = '新地图';
+    this.mapWidth = 700;
+    this.mapHeight = 550;
+    this.walls = [];
+    this.parkingSpots = [];
+    this.parkedCars = [];
+    this.cones = [];
+    this.playerStart = { x: 100, y: 100, angle: 0 };
+    this.activeElement = null;
+  }
+
+  // 删除地图
+  static deleteMap(mapId) {
+    const maps = MapEditor.getAllMaps().filter(m => m.id !== mapId);
+    try { localStorage.setItem('carpark_custom_maps', JSON.stringify(maps)); } catch (e) {}
   }
 
   // ---- 渲染 ----
@@ -632,6 +683,7 @@ export class MapEditor {
     const fns = [
       { label: '▶ 测试', w: 60, color: '#2ecc71', bg: 'rgba(46,204,113,0.25)' },
       { label: '💾 保存', w: 66, color: '#3498db', bg: 'rgba(52,152,219,0.25)' },
+      { label: '📄 新建', w: 60, color: '#9b59b6', bg: 'rgba(155,89,182,0.2)' },
       { label: '清空', w: 46, color: '#e74c3c', bg: 'rgba(231,76,60,0.2)' },
       { label: '← 返回', w: 56, color: '#aaa', bg: 'rgba(255,255,255,0.08)' },
     ];

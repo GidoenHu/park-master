@@ -469,11 +469,10 @@ export class Renderer {
 
     // 菜单按钮
     const buttons = [
-      { text: '开始游戏', y: 0.38 },
-      { text: '自由练习', y: 0.48 },
-      { text: '自定义关卡', y: 0.58 },
-      { text: '地图编辑器', y: 0.68 },
-      { text: '操作说明', y: 0.78 },
+      { text: '开始游戏', y: 0.40 },
+      { text: '自由练习', y: 0.52 },
+      { text: '自定义关卡', y: 0.64 },
+      { text: '操作说明', y: 0.76 },
     ];
 
     this._menuButtons = [];
@@ -566,8 +565,145 @@ export class Renderer {
     this._backButton = { x: backX, y: backY, w: 120, h: 40 };
   }
 
+  // 绘制自定义关卡列表
+  drawCustomMaps(maps) {
+    const ctx = this.ctx;
+    const cw = this.cw;
+    const ch = this.ch;
+
+    ctx.fillStyle = '#1a1a2e';
+    ctx.fillRect(0, 0, cw, ch);
+
+    ctx.fillStyle = '#ecf0f1';
+    ctx.font = 'bold 28px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('自定义关卡', cw / 2, 40);
+
+    this._customMapButtons = [];
+
+    // 新建地图按钮
+    const newBtnW = 140;
+    const newBtnX = (cw - newBtnW) / 2;
+    const newBtnY = 65;
+    ctx.fillStyle = 'rgba(46, 204, 113, 0.2)';
+    ctx.strokeStyle = '#2ecc71';
+    ctx.lineWidth = 1.5;
+    this._roundRect(ctx, newBtnX, newBtnY, newBtnW, 32, 6);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#2ecc71';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('+ 新建地图', newBtnX + newBtnW / 2, newBtnY + 16);
+    this._customMapButtons.push({ x: newBtnX, y: newBtnY, w: newBtnW, h: 32, action: 'new' });
+
+    const listStartY = 110;
+
+    if (maps.length === 0) {
+      ctx.fillStyle = '#7f8c8d';
+      ctx.font = '15px sans-serif';
+      ctx.fillText('还没有保存的地图，点击上方创建', cw / 2, listStartY + 40);
+    } else {
+      const itemH = 60;
+      const maxW = 500;
+      const startX = (cw - maxW) / 2;
+
+      for (let i = 0; i < maps.length; i++) {
+        const m = maps[i];
+        const iy = listStartY + i * (itemH + 8);
+
+        // 背景
+        ctx.fillStyle = 'rgba(52, 152, 219, 0.1)';
+        ctx.strokeStyle = '#3498db';
+        ctx.lineWidth = 1.5;
+        this._roundRect(ctx, startX, iy, maxW, itemH, 8);
+        ctx.fill(); ctx.stroke();
+
+        // 名称
+        ctx.fillStyle = '#ecf0f1';
+        ctx.font = 'bold 16px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(m.name || '未命名', startX + 15, iy + 20);
+
+        // 信息
+        ctx.fillStyle = '#7f8c8d';
+        ctx.font = '12px sans-serif';
+        const elemCount = (m.walls?.length || 0) + (m.parkedCars?.length || 0) + (m.cones?.length || 0);
+        ctx.fillText(`${m.mapWidth}×${m.mapHeight}  元素:${elemCount}  车位:${m.parkingSpots?.length || 0}`, startX + 15, iy + 42);
+
+        // 按钮
+        const btnY = iy + 12;
+        const btnH = 36;
+        const btns = [
+          { label: '▶ 玩', action: 'play', color: '#2ecc71', bx: startX + maxW - 230 },
+          { label: '✏ 编辑', action: 'edit', color: '#3498db', bx: startX + maxW - 165 },
+          { label: '🗑', action: 'delete', color: '#e74c3c', bx: startX + maxW - 85 },
+        ];
+
+        for (const b of btns) {
+          const bw = b.action === 'delete' ? 40 : 65;
+          ctx.fillStyle = b.bg || 'rgba(255,255,255,0.05)';
+          ctx.strokeStyle = b.color;
+          ctx.lineWidth = 1;
+          this._roundRect(ctx, b.bx, btnY, bw, btnH, 5);
+          ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#ecf0f1';
+          ctx.font = '13px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(b.label, b.bx + bw / 2, btnY + btnH / 2);
+
+          this._customMapButtons.push({
+            x: b.bx, y: btnY, w: bw, h: btnH,
+            action: b.action, mapId: m.id, name: m.name,
+            levelData: this._mapToLevel(m),
+          });
+        }
+      }
+    }
+
+    // 返回按钮
+    const backX = cw / 2 - 60;
+    const backY = ch - 60;
+    ctx.fillStyle = 'rgba(231, 76, 60, 0.15)';
+    ctx.strokeStyle = '#e74c3c';
+    ctx.lineWidth = 2;
+    this._roundRect(ctx, backX, backY, 120, 40, 8);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ecf0f1';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('返回', cw / 2, backY + 20);
+    this._backButton = { x: backX, y: backY, w: 120, h: 40 };
+  }
+
+  // 地图数据转关卡格式
+  _mapToLevel(m) {
+    return {
+      id: 99,
+      name: m.name || '自定义地图',
+      description: '自定义地图',
+      hint: '',
+      map: { width: m.mapWidth || 700, height: m.mapHeight || 550 },
+      walls: (m.walls || []).map(w => ({ x: w.x, y: w.y, w: w.w, h: w.h })),
+      parkedCars: (m.parkedCars || []).map(c => ({
+        x: c.x, y: c.y, w: c.w, h: c.h, angle: c.angle,
+        color: c.color, pushable: c.pushable,
+      })),
+      parkingSpots: (m.parkingSpots || []).map(s => ({
+        x: s.x, y: s.y, w: s.w, h: s.h, angle: s.angle, target: s.target,
+      })),
+      cones: (m.cones || []).map(c => ({ x: c.x, y: c.y, radius: c.radius })),
+      player: m.playerStart || { x: 100, y: 100, angle: 0 },
+      timeLimit: 0,
+      starThresholds: { three: 0, two: 0 },
+      maxCollisions: 999,
+      features: (m.parkedCars || []).some(c => c.pushable) ? ['pushable-cars'] : [],
+    };
+  }
+
   // 绘制结算画面
-  drawResult(result) {
+  drawResult(result, isCustom = false) {
     const ctx = this.ctx;
     const cw = this.cw;
     const ch = this.ch;
@@ -627,7 +763,7 @@ export class Renderer {
 
     const btnDefs = [
       { label: '重玩', action: 'retry', color: '#3498db', bg: 'rgba(52,152,219,0.2)' },
-      { label: result.success ? '下一关' : '返回', action: result.success ? 'next' : 'back', color: '#2ecc71', bg: 'rgba(46,204,113,0.2)' },
+      { label: (result.success && !isCustom) ? '下一关' : '返回', action: (result.success && !isCustom) ? 'next' : 'back', color: '#2ecc71', bg: 'rgba(46,204,113,0.2)' },
       { label: '主菜单', action: 'quit', color: '#e67e22', bg: 'rgba(230,126,34,0.2)' },
     ];
 
@@ -774,10 +910,11 @@ export class Renderer {
     ctx.closePath();
   }
 
-  // 检测点击按钮
+  // 检测点击按钮（支持数组或单个对象）
   hitTestButton(mx, my, buttons) {
     if (!buttons) return null;
-    for (const btn of buttons) {
+    const list = Array.isArray(buttons) ? buttons : [buttons];
+    for (const btn of list) {
       if (mx >= btn.x && mx <= btn.x + btn.w && my >= btn.y && my <= btn.y + btn.h) {
         return btn;
       }

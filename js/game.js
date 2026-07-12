@@ -13,6 +13,7 @@ const DEG2RAD = Math.PI / 180;
 export const STATE = {
   MENU: 'menu',
   LEVEL_SELECT: 'levelSelect',
+  CUSTOM_MAPS: 'customMaps',
   PLAYING: 'playing',
   PAUSED: 'paused',
   RESULT: 'result',
@@ -43,7 +44,7 @@ export class Game {
       this.state = STATE.PLAYING;
     };
     this.editor.onBack = () => {
-      this.state = STATE.MENU;
+      this.state = STATE.CUSTOM_MAPS;
     };
 
     this.car = null;
@@ -86,12 +87,8 @@ export class Game {
               this._loadLevel(FREE_DRIVE_MAP, true);
               this.state = STATE.FREE_DRIVE;
               break;
-            case '地图编辑器':
-              this.editor.load();
-              this.state = STATE.EDITOR;
-              break;
             case '自定义关卡':
-              this._playCustomLevel();
+              this.state = STATE.CUSTOM_MAPS;
               break;
             case '操作说明':
               this.state = STATE.HELP;
@@ -130,6 +127,33 @@ export class Game {
         break;
       }
 
+      case STATE.CUSTOM_MAPS: {
+        const mapBtn = R.hitTestButton(cx, cy, R._customMapButtons);
+        if (mapBtn) {
+          if (mapBtn.action === 'new') {
+            this.editor.newMap();
+            this.state = STATE.EDITOR;
+          } else if (mapBtn.action === 'play') {
+            this.currentLevelIsCustom = true;
+            this._loadLevel(mapBtn.levelData);
+            this.state = STATE.PLAYING;
+          } else if (mapBtn.action === 'delete') {
+            if (confirm(`删除「${mapBtn.name}」？`)) {
+              MapEditor.deleteMap(mapBtn.mapId);
+            }
+          } else if (mapBtn.action === 'edit') {
+            const maps = MapEditor.getAllMaps();
+            const map = maps.find(m => m.id === mapBtn.mapId);
+            if (map) {
+              this.editor.loadMap(map);
+              this.state = STATE.EDITOR;
+            }
+          }
+        }
+        if (R.hitTestButton(cx, cy, R._backButton)) this.state = STATE.MENU;
+        break;
+      }
+
       case STATE.PAUSED: {
         if (R.hitTestButton(cx, cy, R._pauseButtons)) {
           const btn = R.hitTestButton(cx, cy, R._pauseButtons);
@@ -152,17 +176,22 @@ export class Game {
             this._loadLevel(this.currentLevel);
             this.state = STATE.PLAYING;
           } else if (btn.action === 'next') {
-            const nextId = this.currentLevel.id + 1;
-            const nextLevel = LEVELS.find(l => l.id === nextId);
-            if (nextLevel) {
-              this.currentLevelIsCustom = false;
-              this._loadLevel(nextLevel);
-              this.state = STATE.PLAYING;
+            if (this.currentLevelIsCustom) {
+              // 自定义地图没有「下一关」，回到列表
+              this.state = STATE.CUSTOM_MAPS;
             } else {
-              this.state = STATE.LEVEL_SELECT;
+              const nextId = this.currentLevel.id + 1;
+              const nextLevel = LEVELS.find(l => l.id === nextId);
+              if (nextLevel) {
+                this.currentLevelIsCustom = false;
+                this._loadLevel(nextLevel);
+                this.state = STATE.PLAYING;
+              } else {
+                this.state = STATE.LEVEL_SELECT;
+              }
             }
           } else if (btn.action === 'back') {
-            this.state = this.currentLevelIsCustom ? STATE.MENU : STATE.LEVEL_SELECT;
+            this.state = this.currentLevelIsCustom ? STATE.CUSTOM_MAPS : STATE.LEVEL_SELECT;
           } else if (btn.action === 'quit') {
             this.state = STATE.MENU;
           }
@@ -193,54 +222,6 @@ export class Game {
     this.camera.y = p.y - this.canvas.height / 2;
     this.camera.zoom = isFreeDrive ? 1.0 : 1.3;
     this.camera.clamp(levelData.map.width, levelData.map.height);
-  }
-
-  _playCustomLevel() {
-    const raw = localStorage.getItem('carpark_custom_map');
-    if (!raw) {
-      alert('还没有保存的自定义地图。请先在编辑器中创建并保存。');
-      return;
-    }
-    try {
-      const d = JSON.parse(raw);
-      const level = this.editor.exportLevel.call({
-        walls: d.walls || [],
-        parkingSpots: d.parkingSpots || [],
-        parkedCars: d.parkedCars || [],
-        cones: d.cones || [],
-        playerStart: d.playerStart || { x: 100, y: 100, angle: 0 },
-        mapWidth: d.mapWidth || 700,
-        mapHeight: d.mapHeight || 550,
-        mapName: d.name || '自定义地图',
-      });
-      // 重新构建 exportLevel
-      const customLevel = {
-        id: 99,
-        name: d.name || '自定义地图',
-        description: '自定义地图',
-        hint: '',
-        map: { width: d.mapWidth || 700, height: d.mapHeight || 550 },
-        walls: (d.walls || []).map(w => ({ x: w.x, y: w.y, w: w.w, h: w.h })),
-        parkedCars: (d.parkedCars || []).map(c => ({
-          x: c.x, y: c.y, w: c.w, h: c.h, angle: c.angle,
-          color: c.color, pushable: c.pushable,
-        })),
-        parkingSpots: (d.parkingSpots || []).map(s => ({
-          x: s.x, y: s.y, w: s.w, h: s.h, angle: s.angle, target: s.target,
-        })),
-        cones: (d.cones || []).map(c => ({ x: c.x, y: c.y, radius: c.radius })),
-        player: d.playerStart || { x: 100, y: 100, angle: 0 },
-        timeLimit: 0,
-        starThresholds: { three: 0, two: 0 },
-        maxCollisions: 999,
-        features: (d.parkedCars || []).some(c => c.pushable) ? ['pushable-cars'] : [],
-      };
-      this.currentLevelIsCustom = true;
-      this._loadLevel(customLevel);
-      this.state = STATE.PLAYING;
-    } catch (e) {
-      alert('自定义地图数据损坏，请重新在编辑器中创建。');
-    }
   }
 
   resize(w, h) {
@@ -391,26 +372,31 @@ export class Game {
 
   _checkParking() {
     const level = this.currentLevel;
-    const targetSpot = level.parkingSpots.find(s => s.target);
-    if (!targetSpot) return;
+    const targetSpots = level.parkingSpots.filter(s => s.target);
+    if (targetSpots.length === 0) return;
 
     const car = this.car;
     const carOBB = car.getOBB();
-    const spotCorners = this._getSpotCorners(targetSpot);
 
-    let allInside = true;
-    for (const v of carOBB) {
-      if (!this.collision.pointInOBB(v, spotCorners)) { allInside = false; break; }
+    // 检查是否停入任意一个目标车位
+    for (const spot of targetSpots) {
+      const spotCorners = this._getSpotCorners(spot);
+
+      let allInside = true;
+      for (const v of carOBB) {
+        if (!this.collision.pointInOBB(v, spotCorners)) { allInside = false; break; }
+      }
+      if (!allInside) continue;
+
+      let angleDiff = Math.abs(car.heading - (spot.angle || 0) * DEG2RAD);
+      angleDiff = Math.min(angleDiff, 2 * Math.PI - angleDiff);
+      if (angleDiff > 20 * DEG2RAD) continue;
+
+      if (Math.abs(car.speed) > 5) continue;
+
+      this._endGame(true);
+      return;
     }
-    if (!allInside) return;
-
-    let angleDiff = Math.abs(car.heading - (targetSpot.angle || 0) * DEG2RAD);
-    angleDiff = Math.min(angleDiff, 2 * Math.PI - angleDiff);
-    if (angleDiff > 20 * DEG2RAD) return;
-
-    if (Math.abs(car.speed) > 5) return;
-
-    this._endGame(true);
   }
 
   _getSpotCorners(spot) {
@@ -468,6 +454,10 @@ export class Game {
       case STATE.HELP:
         R.drawHelp();
         break;
+
+      case STATE.CUSTOM_MAPS:
+        R.drawCustomMaps(MapEditor.getAllMaps());
+        break;
       case STATE.EDITOR:
         this.editor.render(R.time);
         break;
@@ -481,7 +471,7 @@ export class Game {
         break;
       case STATE.RESULT:
         this._renderGame();
-        R.drawResult(this.result);
+        R.drawResult(this.result, this.currentLevelIsCustom);
         break;
     }
   }
@@ -499,7 +489,9 @@ export class Game {
 
     R.drawGround(level.map.width, level.map.height);
     R.drawParkingSpots(level.parkingSpots);
-    R.drawTargetSpot(level.parkingSpots.find(s => s.target), R.time);
+    for (const spot of level.parkingSpots) {
+      if (spot.target) R.drawTargetSpot(spot, R.time);
+    }
     R.drawWalls(level.walls);
 
     // 雪糕筒
