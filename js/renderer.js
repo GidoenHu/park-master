@@ -10,12 +10,19 @@ export class Renderer {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.time = 0;
+    this.cw = canvas.width;   // CSS 像素宽（由 resize 更新）
+    this.ch = canvas.height;  // CSS 像素高
+  }
+
+  resize(cssW, cssH) {
+    this.cw = cssW;
+    this.ch = cssH;
   }
 
   clear() {
     const ctx = this.ctx;
     ctx.fillStyle = '#1a1a2e';
-    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.fillRect(0, 0, this.cw, this.ch);
   }
 
   // 绘制地面
@@ -267,7 +274,7 @@ export class Renderer {
   // 绘制 HUD（挡位、计时、碰撞、速度）
   drawHUD(car, gameState) {
     const ctx = this.ctx;
-    const cw = this.canvas.width;
+    const cw = this.cw;
 
     // 顶部信息栏背景
     ctx.fillStyle = 'rgba(0,0,0,0.6)';
@@ -297,11 +304,29 @@ export class Renderer {
       ctx.fillText(`⏱ ${min}:${sec.toString().padStart(2, '0')}`, cw / 2, 22);
     }
 
-    // 速度指示（右侧）
+    // 暂停按钮（右上角）
+    const pauseBtnW = 50;
+    const pauseBtnH = 28;
+    const pauseBtnX = cw - pauseBtnW - 10;
+    const pauseBtnY = 8;
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = 1;
+    this._roundRect(ctx, pauseBtnX, pauseBtnY, pauseBtnW, pauseBtnH, 4);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    ctx.font = '13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('⏸', pauseBtnX + pauseBtnW / 2, pauseBtnY + pauseBtnH / 2);
+    this._pauseHudBtn = { x: pauseBtnX, y: pauseBtnY, w: pauseBtnW, h: pauseBtnH };
+
+    // 速度指示（右侧，暂停按钮左边）
     const speedKmh = Math.abs(Math.round(car.speed * 0.36));
     ctx.fillStyle = '#ecf0f1';
     ctx.textAlign = 'right';
-    ctx.fillText(`${speedKmh} km/h`, cw - 15, 22);
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${speedKmh} km/h`, pauseBtnX - 10, 22);
 
     // 方向盘角度指示条
     const barX = cw - 180;
@@ -317,19 +342,19 @@ export class Renderer {
 
     // 底部操作提示
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    ctx.fillRect(0, this.canvas.height - 30, cw, 30);
+    ctx.fillRect(0, this.ch - 30, cw, 30);
     ctx.fillStyle = 'rgba(255,255,255,0.6)';
     ctx.font = '12px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('W/↑前进  S/↓后退  A/← D/→转向  Shift刹车  Space换挡  R重置', cw / 2, this.canvas.height - 15);
+    ctx.fillText('W/↑前进  S/↓后退  A/← D/→转向  Shift刹车  Space换挡  R重置', cw / 2, this.ch - 15);
   }
 
   // 绘制虚拟摇杆（移动端）
   drawTouchControls(inputManager) {
     if (!inputManager.isMobile) return;
     const ctx = this.ctx;
-    const cw = this.canvas.width;
-    const ch = this.canvas.height;
+    const cw = this.cw;
+    const ch = this.ch;
 
     ctx.globalAlpha = 0.25;
 
@@ -385,7 +410,7 @@ export class Renderer {
   // 绘制小地图
   drawMinimap(mapW, mapH, car, walls, spots) {
     const ctx = this.ctx;
-    const cw = this.canvas.width;
+    const cw = this.cw;
     const mmW = 120;
     const mmH = mmW * (mapH / mapW);
     const mmX = cw - mmW - 10;
@@ -424,8 +449,8 @@ export class Renderer {
   // 绘制菜单画面
   drawMenu() {
     const ctx = this.ctx;
-    const cw = this.canvas.width;
-    const ch = this.canvas.height;
+    const cw = this.cw;
+    const ch = this.ch;
 
     // 背景
     ctx.fillStyle = '#1a1a2e';
@@ -444,9 +469,11 @@ export class Renderer {
 
     // 菜单按钮
     const buttons = [
-      { text: '开始游戏', y: 0.48 },
-      { text: '自由练习', y: 0.58 },
-      { text: '操作说明', y: 0.68 },
+      { text: '开始游戏', y: 0.38 },
+      { text: '自由练习', y: 0.48 },
+      { text: '自定义关卡', y: 0.58 },
+      { text: '地图编辑器', y: 0.68 },
+      { text: '操作说明', y: 0.78 },
     ];
 
     this._menuButtons = [];
@@ -474,8 +501,8 @@ export class Renderer {
   // 绘制关卡选择画面
   drawLevelSelect(levels, unlockedLevel) {
     const ctx = this.ctx;
-    const cw = this.canvas.width;
-    const ch = this.canvas.height;
+    const cw = this.cw;
+    const ch = this.ch;
 
     ctx.fillStyle = '#1a1a2e';
     ctx.fillRect(0, 0, cw, ch);
@@ -542,8 +569,8 @@ export class Renderer {
   // 绘制结算画面
   drawResult(result) {
     const ctx = this.ctx;
-    const cw = this.canvas.width;
-    const ch = this.canvas.height;
+    const cw = this.cw;
+    const ch = this.ch;
 
     // 半透明遮罩
     ctx.fillStyle = 'rgba(0,0,0,0.7)';
@@ -551,7 +578,7 @@ export class Renderer {
 
     // 结果卡片
     const cardW = 320;
-    const cardH = 280;
+    const cardH = 310;
     const cx = (cw - cardW) / 2;
     const cy = (ch - cardH) / 2;
 
@@ -587,41 +614,43 @@ export class Renderer {
       ctx.fillText(result.reason, cw / 2, cy + 185);
     }
 
-    // 按钮
+    // 按钮（三个，横向排列）
     this._resultButtons = [];
-    const btnY = cy + cardH - 60;
+    const btnW = 88;
+    const btnGap = 8;
+    const totalW = btnW * 3 + btnGap * 2;
+    const btnStartX = (cw - totalW) / 2;
+    const btnY = cy + cardH - 55;
 
-    // 重玩
-    const retryX = cw / 2 - 120;
-    ctx.fillStyle = 'rgba(52, 152, 219, 0.2)';
-    ctx.strokeStyle = '#3498db';
-    ctx.lineWidth = 1.5;
-    this._roundRect(ctx, retryX, btnY, 100, 36, 6);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ecf0f1';
-    ctx.font = 'bold 14px sans-serif';
-    ctx.fillText('重玩', retryX + 50, btnY + 18);
-    this._resultButtons.push({ x: retryX, y: btnY, w: 100, h: 36, action: 'retry' });
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textBaseline = 'middle';
 
-    // 下一关 / 返回
-    const nextX = cw / 2 + 20;
-    ctx.fillStyle = 'rgba(46, 204, 113, 0.2)';
-    ctx.strokeStyle = '#2ecc71';
-    ctx.lineWidth = 1.5;
-    this._roundRect(ctx, nextX, btnY, 100, 36, 6);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ecf0f1';
-    ctx.fillText(result.success ? '下一关' : '返回', nextX + 50, btnY + 18);
-    this._resultButtons.push({ x: nextX, y: btnY, w: 100, h: 36, action: result.success ? 'next' : 'back' });
+    const btnDefs = [
+      { label: '重玩', action: 'retry', color: '#3498db', bg: 'rgba(52,152,219,0.2)' },
+      { label: result.success ? '下一关' : '返回', action: result.success ? 'next' : 'back', color: '#2ecc71', bg: 'rgba(46,204,113,0.2)' },
+      { label: '主菜单', action: 'quit', color: '#e67e22', bg: 'rgba(230,126,34,0.2)' },
+    ];
+
+    for (let i = 0; i < btnDefs.length; i++) {
+      const b = btnDefs[i];
+      const bx = btnStartX + i * (btnW + btnGap);
+      ctx.fillStyle = b.bg;
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = 1.5;
+      this._roundRect(ctx, bx, btnY, btnW, 34, 6);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ecf0f1';
+      ctx.textAlign = 'center';
+      ctx.fillText(b.label, bx + btnW / 2, btnY + 17);
+      this._resultButtons.push({ x: bx, y: btnY, w: btnW, h: 34, action: b.action });
+    }
   }
 
   // 绘制操作说明
   drawHelp() {
     const ctx = this.ctx;
-    const cw = this.canvas.width;
-    const ch = this.canvas.height;
+    const cw = this.cw;
+    const ch = this.ch;
 
     ctx.fillStyle = '#1a1a2e';
     ctx.fillRect(0, 0, cw, ch);
@@ -674,24 +703,60 @@ export class Renderer {
     this._backButton = { x: backX, y: backY, w: 120, h: 40 };
   }
 
-  // 绘制暂停画面
+  // 绘制暂停画面（带按钮）
   drawPause() {
     const ctx = this.ctx;
-    const cw = this.canvas.width;
-    const ch = this.canvas.height;
+    const cw = this.cw;
+    const ch = this.ch;
 
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillStyle = 'rgba(0,0,0,0.65)';
     ctx.fillRect(0, 0, cw, ch);
 
+    // 卡片
+    const cardW = 260;
+    const cardH = 240;
+    const cx = (cw - cardW) / 2;
+    const cy = (ch - cardH) / 2;
+
+    ctx.fillStyle = '#1a1a2e';
+    ctx.strokeStyle = '#3498db';
+    ctx.lineWidth = 2;
+    this._roundRect(ctx, cx, cy, cardW, cardH, 12);
+    ctx.fill();
+    ctx.stroke();
+
     ctx.fillStyle = '#ecf0f1';
-    ctx.font = 'bold 36px sans-serif';
+    ctx.font = 'bold 28px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('⏸ 暂停', cw / 2, ch / 2 - 30);
+    ctx.fillText('⏸ 暂停', cw / 2, cy + 40);
 
-    ctx.font = '16px sans-serif';
-    ctx.fillStyle = '#95a5a6';
-    ctx.fillText('按 ESC 继续', cw / 2, ch / 2 + 20);
+    // 按钮
+    const btns = [
+      { label: '继续游戏', action: 'resume', color: '#2ecc71', bg: 'rgba(46,204,113,0.2)' },
+      { label: '重玩本关', action: 'retry', color: '#3498db', bg: 'rgba(52,152,219,0.2)' },
+      { label: '返回主菜单', action: 'quit', color: '#e74c3c', bg: 'rgba(231,76,60,0.2)' },
+    ];
+
+    this._pauseButtons = [];
+    const btnW = 200;
+    const btnH = 38;
+    const btnX = (cw - btnW) / 2;
+    let btnY = cy + 80;
+
+    for (const b of btns) {
+      ctx.fillStyle = b.bg;
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = 1.5;
+      this._roundRect(ctx, btnX, btnY, btnW, btnH, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ecf0f1';
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillText(b.label, cw / 2, btnY + btnH / 2);
+      this._pauseButtons.push({ x: btnX, y: btnY, w: btnW, h: btnH, action: b.action });
+      btnY += btnH + 12;
+    }
   }
 
   // 圆角矩形辅助

@@ -133,36 +133,39 @@ export class CollisionDetector {
   }
 
   // 处理碰撞响应
-  resolveCarCollision(car, collision) {
+  // obstacleCenter: 障碍物中心点 {x, y}，用于确定推开方向
+  resolveCarCollision(car, collision, obstacleCenter) {
     const { mtv, overlap } = collision;
 
-    // 确保 MTV 方向正确（推开车辆）
-    const carCenter = { x: car.x, y: car.y };
-    const toCenter = this._dot(carCenter, mtv);
-    const sign = toCenter > 0 ? 1 : -1;
+    // 用「车辆中心 → 障碍物中心」的向量确定推开方向
+    // 如果车辆在障碍物的正方向侧，就往 MTV 正方向推；否则反方向
+    let sign = 1;
+    if (obstacleCenter) {
+      const dx = car.x - obstacleCenter.x;
+      const dy = car.y - obstacleCenter.y;
+      const dot = dx * mtv.x + dy * mtv.y;
+      sign = dot >= 0 ? 1 : -1;
+    }
 
-    // 位置修正
-    car.x += mtv.x * overlap * sign * 1.01;
-    car.y += mtv.y * overlap * sign * 1.01;
+    // 位置修正（多推一点防止下一帧再次碰撞）
+    car.x += mtv.x * overlap * sign * 1.05;
+    car.y += mtv.y * overlap * sign * 1.05;
 
-    // 速度处理
-    const velDot = this._dot(
-      { x: car.speed * Math.cos(car.heading), y: car.speed * Math.sin(car.heading) },
-      { x: mtv.x * sign, y: mtv.y * sign }
-    );
+    // 速度处理：如果正在朝碰撞面移动，反弹
+    const velX = car.speed * Math.cos(car.heading);
+    const velY = car.speed * Math.sin(car.heading);
+    const velDot = velX * mtv.x * sign + velY * mtv.y * sign;
 
-    if (velDot < 0) { // 正在朝碰撞方向移动
-      car.speed *= -0.2;
+    if (velDot < 0) {
+      car.speed *= -0.15;
       if (Math.abs(car.speed) < 2) car.speed = 0;
     }
 
-    // 记录碰撞
     car.collisions++;
-    car.collisionTimer = 0.12;
+    car.collisionTimer = 0.1;
 
-    // 触发屏幕震动
     this.shakeAmount = 4;
-    this.shakeTimer = 0.15;
+    this.shakeTimer = 0.12;
   }
 
   // 更新震动效果
