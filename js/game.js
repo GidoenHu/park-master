@@ -151,7 +151,7 @@ export class Game {
     // 重设摄像机
     this.camera.x = p.x - this.canvas.width / 2;
     this.camera.y = p.y - this.canvas.height / 2;
-    this.camera.zoom = isFreeDrive ? 1.2 : 1.5;
+    this.camera.zoom = isFreeDrive ? 1.0 : 1.3;
     this.camera.clamp(levelData.map.width, levelData.map.height);
   }
 
@@ -246,7 +246,10 @@ export class Game {
 
     // vs 已停车辆
     for (const pc of this.parkedCars) {
-      const pcAABB = { x: pc.x, y: pc.y, w: pc.w, h: pc.h };
+      // 旋转90°/270°时交换宽高，让碰撞体匹配视觉
+      const angle = (pc.angle || 0) % 360;
+      const swapped = (angle === 90 || angle === 270);
+      const pcAABB = { x: pc.x, y: pc.y, w: swapped ? pc.h : pc.w, h: swapped ? pc.w : pc.h };
       const hit = this.collision.checkOBBvsAABB(obb, pcAABB);
       if (hit) {
         if (pc.pushable) {

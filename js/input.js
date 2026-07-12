@@ -1,15 +1,19 @@
 // 统一输入管理器
-// 键盘和虚拟摇杆都输出归一化的 throttle/brake/steer/shiftGear
+// 输出：forward / backward / steer / brake / shiftGear
+// 操控模式：
+//   W/↑ = 前进    S/↓ = 后退    A/← = 左转    D/→ = 右转
+//   Shift = 刹车    Space = 切换D/R挡
 
 export class InputManager {
   constructor(canvas) {
     this.canvas = canvas;
 
     // 归一化输出（Game 层只读这些）
-    this.throttle = 0;   // 0~1
-    this.brake = 0;       // 0~1
+    this.forward = 0;    // 0~1（W 或 ↑）
+    this.backward = 0;   // 0~1（S 或 ↓）
+    this.brake = 0;       // 0~1（Shift）
     this.steer = 0;       // -1~1（左负右正）
-    this.shiftGear = false; // 本帧是否触发换挡（脉冲）
+    this.shiftGear = false; // 本帧是否触发换挡（脉冲，Space）
 
     // 键盘状态
     this._keys = {};
@@ -23,6 +27,10 @@ export class InputManager {
     this._throttleActive = false;
     this._brakeActive = false;
 
+    // 移动端触屏状态
+    this._forwardActive = false;
+    this._backwardActive = false;
+
     this._setupKeyboard();
     if (this.isMobile) {
       this._setupTouch();
@@ -32,11 +40,11 @@ export class InputManager {
   _setupKeyboard() {
     window.addEventListener('keydown', (e) => {
       this._keys[e.code] = true;
-      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      if (e.code === 'Space') {
         this._shiftGearPending = true;
       }
       // 防止方向键滚动页面
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight'].includes(e.code)) {
         e.preventDefault();
       }
     });
@@ -68,11 +76,11 @@ export class InputManager {
           this._joystick.x = x;
           this._joystick.y = y;
         } else if (x > w * 0.6) {
-          // 右侧：油门/刹车
+          // 右侧：前进/后退
           if (y < window.innerHeight * 0.5) {
-            this._throttleActive = true;
+            this._forwardActive = true;
           } else {
-            this._brakeActive = true;
+            this._backwardActive = true;
           }
         } else {
           // 中间区域：换挡
@@ -101,8 +109,8 @@ export class InputManager {
       }
       // 所有手指抬起时重置
       if (e.touches.length === 0) {
-        this._throttleActive = false;
-        this._brakeActive = false;
+        this._forwardActive = false;
+        this._backwardActive = false;
       }
     };
 
@@ -111,31 +119,37 @@ export class InputManager {
   }
 
   update() {
-    // 键盘输入
     const k = this._keys;
 
-    // 油门
-    if (k['ArrowUp'] || k['KeyW']) {
-      this.throttle = 1;
-    } else if (this._throttleActive) {
-      this.throttle = 1;
+    // 前进（W 或 ↑）
+    if (k['KeyW'] || k['ArrowUp']) {
+      this.forward = 1;
+    } else if (this._forwardActive) {
+      this.forward = 1;
     } else {
-      this.throttle = 0;
+      this.forward = 0;
     }
 
-    // 刹车
-    if (k['ArrowDown'] || k['KeyS']) {
-      this.brake = 1;
-    } else if (this._brakeActive) {
+    // 后退（S 或 ↓）
+    if (k['KeyS'] || k['ArrowDown']) {
+      this.backward = 1;
+    } else if (this._backwardActive) {
+      this.backward = 1;
+    } else {
+      this.backward = 0;
+    }
+
+    // 刹车（Shift）
+    if (k['ShiftLeft'] || k['ShiftRight']) {
       this.brake = 1;
     } else {
       this.brake = 0;
     }
 
-    // 转向
+    // 转向（A/← 左转，D/→ 右转）
     let steerVal = 0;
-    if (k['ArrowLeft'] || k['KeyA']) steerVal -= 1;
-    if (k['ArrowRight'] || k['KeyD']) steerVal += 1;
+    if (k['KeyA'] || k['ArrowLeft']) steerVal -= 1;
+    if (k['KeyD'] || k['ArrowRight']) steerVal += 1;
 
     // 摇杆转向
     if (this._joystick.active) {
@@ -148,7 +162,7 @@ export class InputManager {
 
     this.steer = steerVal;
 
-    // 换挡（脉冲信号，只在本帧有效）
+    // 换挡（Space，脉冲信号）
     this.shiftGear = this._shiftGearPending;
     this._shiftGearPending = false;
   }

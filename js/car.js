@@ -4,23 +4,27 @@
 const DEG2RAD = Math.PI / 180;
 
 export const CAR_CONFIG = {
-  // 尺寸（像素，1单位约10cm）
-  width: 18,
-  length: 38,
-  wheelBase: 28,
+  // 尺寸（像素，1单位约10cm）— 放大以提高可见度
+  width: 26,
+  length: 50,
+  wheelBase: 38,
 
-  // 动力
-  maxForwardSpeed: 150,
-  maxReverseSpeed: 50,
-  acceleration: 180,
-  reverseAccel: 90,
-  brakeForce: 350,
-  engineBrake: 40,
+  // 轮胎尺寸
+  tireWidth: 6,
+  tireLength: 12,
+
+  // 动力（降低速度，方便精细操控）
+  maxForwardSpeed: 80,
+  maxReverseSpeed: 35,
+  acceleration: 90,
+  reverseAccel: 50,
+  brakeForce: 200,
+  engineBrake: 25,
 
   // 转向
   maxSteerAngle: 35,   // 度
-  steerSpeed: 150,     // 方向盘转速 度/秒
-  centerSpeed: 250,    // 松手回正速度
+  steerSpeed: 120,     // 方向盘转速 度/秒
+  centerSpeed: 200,    // 松手回正速度
 
   // 碰撞
   bounceFactor: 0.3,
@@ -34,6 +38,7 @@ export class Car {
     this.heading = angle * DEG2RAD; // 车身朝向（弧度）
     this.speed = 0;                  // 线速度（带符号）
     this.steerWheel = 0;             // 前轮转角（-1~1，归一化）
+    this.steerAngle = 0;             // 实际前轮转角（弧度，用于渲染）
     this.gear = 'D';                 // D 或 R
 
     // 碰撞状态
@@ -43,6 +48,9 @@ export class Car {
     // 转向灯
     this.turnSignal = 0; // -1=左, 0=无, 1=右
     this.signalTimer = 0;
+
+    // 刹车灯
+    this.brakeApplied = false;
   }
 
   reset(x, y, angle = 0) {
@@ -65,14 +73,13 @@ export class Car {
 
     const C = CAR_CONFIG;
 
-    // 1. 挡位切换
+    // 1. 挡位切换（Shift 键切换 D/R）
     if (input.shiftGear && Math.abs(this.speed) < 5) {
       this.gear = this.gear === 'D' ? 'R' : 'D';
     }
 
     // 2. 转向输入
     if (input.steer !== 0) {
-      // 按下转向
       this.steerWheel += input.steer * C.steerSpeed / C.maxSteerAngle * dt;
       this.steerWheel = Math.max(-1, Math.min(1, this.steerWheel));
     } else {
@@ -83,36 +90,58 @@ export class Car {
       }
     }
 
-    // 3. 油门/刹车
+    // 存储实际转角（弧度）供渲染使用
+    this.steerAngle = this.steerWheel * C.maxSteerAngle * DEG2RAD;
+
+    // 3. 油门/刹车 — 支持两种模式
+    // 模式A（默认）：↑油门 ↓刹车 Shift换挡
+    // 模式B：W前进 S后退 Shift刹车
     const driveDir = this.gear === 'D' ? 1 : -1;
 
-    if (input.throttle > 0) {
-      const accel = this.gear === 'D' ? C.acceleration : C.reverseAccel;
-      this.speed += accel * driveDir * input.throttle * dt;
-    }
+    this.brakeApplied = false;
 
     if (input.brake > 0) {
+      // 刹车（Shift 键或 ↓键，取决于输入映射）
+      this.brakeApplied = true;
       if (Math.abs(this.speed) > 1) {
         this.speed -= C.brakeForce * Math.sign(this.speed) * dt;
       } else {
         this.speed = 0;
       }
+    } else if (input.forward > 0) {
+      // 前进
+      if (this.speed < 0) {
+        // 正在后退时按前进 = 刹车
+        this.brakeApplied = true;
+        this.speed += C.brakeForce * dt;
+        if (this.speed > 0) this.speed = 0;
+      } else {
+        this.speed += C.acceleration * input.forward * dt;
+      }
+    } else if (input.backward > 0) {
+      // 后退
+      if (this.speed > 0) {
+        // 正在前进时按后退 = 刹车
+        this.brakeApplied = true;
+        this.speed -= C.brakeForce * dt;
+        if (this.speed < 0) this.speed = 0;
+      } else {
+        this.speed -= C.reverseAccel * input.backward * dt;
+      }
+    } else {
+      // 自然摩擦
+      if (Math.abs(this.speed) > 0.5) {
+        this.speed -= C.engineBrake * Math.sign(this.speed) * dt;
+        if (Math.abs(this.speed) < 0.5) this.speed = 0;
+      }
     }
 
-    // 4. 自然摩擦
-    if (input.throttle === 0 && input.brake === 0 && Math.abs(this.speed) > 0.5) {
-      this.speed -= C.engineBrake * Math.sign(this.speed) * dt;
-      if (Math.abs(this.speed) < 0.5) this.speed = 0;
-    }
+    // 4. 限速
+    this.speed = Math.max(-C.maxReverseSpeed, Math.min(C.maxForwardSpeed, this.speed));
 
-    // 5. 限速
-    const maxSpeed = this.gear === 'D' ? C.maxForwardSpeed : C.maxReverseSpeed;
-    this.speed = Math.max(-maxSpeed, Math.min(maxSpeed, this.speed));
-
-    // 6. 转向（运动中才转向，低速时给放大系数）
+    // 5. 转向（运动中才转向，低速时给放大系数）
     if (Math.abs(this.speed) > 0.5) {
-      const steerAngle = this.steerWheel * C.maxSteerAngle * DEG2RAD;
-      let omega = this.speed * Math.tan(steerAngle) / C.wheelBase;
+      let omega = this.speed * Math.tan(this.steerAngle) / C.wheelBase;
 
       // 低速放大：让停车时也能感受到转向
       const speedFactor = Math.min(1, Math.abs(this.speed) / 30);
@@ -121,11 +150,11 @@ export class Car {
       this.heading += omega * dt;
     }
 
-    // 7. 位移
+    // 6. 位移
     this.x += this.speed * Math.cos(this.heading) * dt;
     this.y += this.speed * Math.sin(this.heading) * dt;
 
-    // 8. 转向灯
+    // 7. 转向灯
     this.signalTimer += dt;
     if (this.steerWheel < -0.2) this.turnSignal = -1;
     else if (this.steerWheel > 0.2) this.turnSignal = 1;

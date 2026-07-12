@@ -133,62 +133,138 @@ export class Renderer {
     ctx.restore();
   }
 
-  // 绘制玩家车辆
+  // 绘制玩家车辆（带轮胎转向指示）
   drawPlayerCar(car, time) {
     const ctx = this.ctx;
     const C = CAR_CONFIG;
+
+    const hw = C.width / 2;
+    const hl = C.length / 2;
+    const tw = C.tireWidth;
+    const tl = C.tireLength;
+
+    // 轮胎位置（相对于车身中心）
+    // 前轮在车头方向 1/3 处，后轮在车尾方向 1/3 处
+    const frontAxle = hl * 0.35;   // 前轴距中心的距离
+    const rearAxle = -hl * 0.35;   // 后轴距中心的距离
+    const tireOffset = hw + tw / 2 + 1; // 轮胎外侧偏移
 
     ctx.save();
     ctx.translate(car.x, car.y);
     ctx.rotate(car.heading);
 
-    // 阴影
-    ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    ctx.fillRect(-C.length / 2 + 2, -C.width / 2 + 2, C.length, C.width);
+    // ---- 轮胎（先画，被车身覆盖一部分）----
 
-    // 车身
-    const bodyColor = car.collisionTimer > 0 ? '#e74c3c' : '#3498db';
-    ctx.fillStyle = bodyColor;
-    ctx.beginPath();
-    this._roundRect(ctx, -C.length / 2, -C.width / 2, C.length, C.width, 3);
+    // 后轮（固定不转）
+    this._drawTire(ctx, rearAxle, -tireOffset, tw, tl, 0);
+    this._drawTire(ctx, rearAxle, tireOffset, tw, tl, 0);
+
+    // 前轮（随方向盘转动）
+    const sa = car.steerAngle;
+    this._drawTire(ctx, frontAxle, -tireOffset, tw, tl, sa);
+    this._drawTire(ctx, frontAxle, tireOffset, tw, tl, sa);
+
+    // ---- 车身阴影 ----
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    this._roundRect(ctx, -hl + 2, -hw + 2, C.length, C.width, 4);
     ctx.fill();
 
-    // 车顶（深色区域）
-    ctx.fillStyle = 'rgba(0,0,0,0.2)';
-    ctx.fillRect(-C.length / 2 + 6, -C.width / 2 + 3, C.length - 14, C.width - 6);
+    // ---- 车身主体 ----
+    const bodyColor = car.collisionTimer > 0 ? '#e74c3c' : '#3498db';
+    ctx.fillStyle = bodyColor;
+    this._roundRect(ctx, -hl, -hw, C.length, C.width, 4);
+    ctx.fill();
 
-    // 前灯
+    // 车身边框
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+    ctx.lineWidth = 1;
+    this._roundRect(ctx, -hl, -hw, C.length, C.width, 4);
+    ctx.stroke();
+
+    // ---- 车窗 ----
+    ctx.fillStyle = 'rgba(135, 206, 250, 0.4)';
+    this._roundRect(ctx, -hl + 10, -hw + 4, C.length - 22, C.width - 8, 2);
+    ctx.fill();
+
+    // 车窗分隔线
+    ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, -hw + 4);
+    ctx.lineTo(0, hw - 4);
+    ctx.stroke();
+
+    // ---- 前灯 ----
     ctx.fillStyle = '#f1c40f';
-    ctx.fillRect(C.length / 2 - 3, -C.width / 2 + 1, 3, 4);
-    ctx.fillRect(C.length / 2 - 3, C.width / 2 - 5, 3, 4);
+    ctx.beginPath();
+    ctx.arc(hl - 3, -hw + 4, 3, 0, Math.PI * 2);
+    ctx.arc(hl - 3, hw - 4, 3, 0, Math.PI * 2);
+    ctx.fill();
 
-    // 尾灯
-    ctx.fillStyle = car.brakeApplied ? '#e74c3c' : '#c0392b';
-    ctx.fillRect(-C.length / 2, -C.width / 2 + 1, 3, 4);
-    ctx.fillRect(-C.length / 2, C.width / 2 - 5, 3, 4);
+    // ---- 尾灯 ----
+    ctx.fillStyle = car.brakeApplied ? '#ff4444' : '#c0392b';
+    ctx.beginPath();
+    ctx.arc(-hl + 3, -hw + 4, 3, 0, Math.PI * 2);
+    ctx.arc(-hl + 3, hw - 4, 3, 0, Math.PI * 2);
+    ctx.fill();
 
-    // 转向灯
+    // 刹车灯高亮
+    if (car.brakeApplied) {
+      ctx.fillStyle = 'rgba(255, 68, 68, 0.4)';
+      ctx.beginPath();
+      ctx.arc(-hl + 3, -hw + 4, 6, 0, Math.PI * 2);
+      ctx.arc(-hl + 3, hw - 4, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // ---- 转向灯 ----
     if (car.turnSignal !== 0) {
       const blink = Math.sin(time * 10) > 0;
       if (blink) {
         ctx.fillStyle = '#f39c12';
-        const yPos = car.turnSignal > 0 ? C.width / 2 - 5 : -C.width / 2 + 1;
-        ctx.fillRect(-C.length / 2, yPos, 3, 4);
-        ctx.fillRect(C.length / 2 - 3, yPos, 3, 4);
+        const ySide = car.turnSignal > 0 ? hw : -hw;
+        ctx.beginPath();
+        ctx.arc(hl - 5, ySide, 3, 0, Math.PI * 2);
+        ctx.arc(-hl + 5, ySide, 3, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
-    // 挡位标识（车顶）
-    ctx.fillStyle = 'rgba(255,255,255,0.8)';
-    ctx.font = 'bold 8px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(car.gear, 0, 0);
+    // ---- 车顶方向标识 ----
+    // 三角箭头指向车头方向
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.beginPath();
+    ctx.moveTo(8, 0);
+    ctx.lineTo(-4, -5);
+    ctx.lineTo(-4, 5);
+    ctx.closePath();
+    ctx.fill();
 
     ctx.restore();
   }
 
-  // 绘制 HUD（挡位、计时、碰撞、星级）
+  // 绘制单个轮胎
+  _drawTire(ctx, x, y, w, l, angle) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    // 轮胎主体
+    ctx.fillStyle = '#2c3e50';
+    ctx.fillRect(-l / 2, -w / 2, l, w);
+
+    // 轮胎纹理（中间线条）
+    ctx.strokeStyle = '#1a252f';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-l / 2 + 2, 0);
+    ctx.lineTo(l / 2 - 2, 0);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // 绘制 HUD（挡位、计时、碰撞、速度）
   drawHUD(car, gameState) {
     const ctx = this.ctx;
     const cw = this.canvas.width;
@@ -197,19 +273,18 @@ export class Renderer {
     ctx.fillStyle = 'rgba(0,0,0,0.6)';
     ctx.fillRect(0, 0, cw, 44);
 
-    ctx.font = 'bold 16px sans-serif';
+    ctx.font = 'bold 15px sans-serif';
     ctx.textBaseline = 'middle';
 
     // 挡位（左侧）
     const gearColor = car.gear === 'D' ? '#2ecc71' : '#e74c3c';
     ctx.fillStyle = gearColor;
     ctx.textAlign = 'left';
-    ctx.fillText(`挡位: ${car.gear}`, 15, 22);
+    ctx.fillText(`${car.gear}挡`, 15, 22);
 
     // 碰撞次数
     ctx.fillStyle = car.collisions > 0 ? '#e74c3c' : '#ecf0f1';
-    ctx.textAlign = 'left';
-    ctx.fillText(`碰撞: ${car.collisions}`, 120, 22);
+    ctx.fillText(`碰撞: ${car.collisions}`, 80, 22);
 
     // 计时（居中）
     if (gameState.timeLimit > 0) {
@@ -228,13 +303,25 @@ export class Renderer {
     ctx.textAlign = 'right';
     ctx.fillText(`${speedKmh} km/h`, cw - 15, 22);
 
+    // 方向盘角度指示条
+    const barX = cw - 180;
+    const barY = 38;
+    const barW = 100;
+    const barH = 4;
+    ctx.fillStyle = 'rgba(255,255,255,0.15)';
+    ctx.fillRect(barX, barY, barW, barH);
+    // 指针
+    const ptrX = barX + barW / 2 + car.steerWheel * (barW / 2);
+    ctx.fillStyle = Math.abs(car.steerWheel) > 0.7 ? '#e74c3c' : '#f39c12';
+    ctx.fillRect(ptrX - 2, barY - 2, 4, barH + 4);
+
     // 底部操作提示
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     ctx.fillRect(0, this.canvas.height - 30, cw, 30);
     ctx.fillStyle = 'rgba(255,255,255,0.6)';
     ctx.font = '12px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('↑↓前进后退  ←→转向  Shift换挡  R重置  ESC暂停', cw / 2, this.canvas.height - 15);
+    ctx.fillText('W/↑前进  S/↓后退  A/← D/→转向  Shift刹车  Space换挡  R重置', cw / 2, this.canvas.height - 15);
   }
 
   // 绘制虚拟摇杆（移动端）
@@ -271,10 +358,10 @@ export class Renderer {
       ctx.fill();
     }
 
-    // 右侧油门/刹车按钮
+    // 右侧前进/后退按钮
     const btnX = cw - 80;
-    // 油门
-    ctx.fillStyle = inputManager._throttleActive ? '#2ecc71' : '#fff';
+    // 前进
+    ctx.fillStyle = inputManager._forwardActive ? '#2ecc71' : '#fff';
     ctx.beginPath();
     ctx.arc(btnX, ch - 160, 35, 0, Math.PI * 2);
     ctx.fill();
@@ -282,15 +369,15 @@ export class Renderer {
     ctx.font = 'bold 14px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('油门', btnX, ch - 160);
+    ctx.fillText('前进', btnX, ch - 160);
 
-    // 刹车
-    ctx.fillStyle = inputManager._brakeActive ? '#e74c3c' : '#fff';
+    // 后退
+    ctx.fillStyle = inputManager._backwardActive ? '#e74c3c' : '#fff';
     ctx.beginPath();
     ctx.arc(btnX, ch - 70, 35, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#000';
-    ctx.fillText('刹车', btnX, ch - 70);
+    ctx.fillText('后退', btnX, ch - 70);
 
     ctx.globalAlpha = 1;
   }
