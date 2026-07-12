@@ -258,6 +258,39 @@ export class MapEditor {
         this.newMap();
       }},
       { label: '清空', w: 46, action: () => { if (confirm('清空所有元素？')) { this.walls=[]; this.parkingSpots=[]; this.parkedCars=[]; this.cones=[]; this.activeElement=null; } } },
+      { label: '📤 导出', w: 66, action: () => {
+        const data = JSON.stringify(this.exportLevel(), null, 2);
+        const blob = new Blob([data], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${this.mapName || 'map'}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        alert('地图已导出！');
+      }},
+      { label: '📥 导入', w: 66, action: () => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.json';
+        input.onchange = (e) => {
+          const file = e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = (ev) => {
+            try {
+              const data = JSON.parse(ev.target.result);
+              this.loadMap(data);
+              this.mapName = data.name || '导入地图';
+              alert('地图导入成功！');
+            } catch (err) {
+              alert('导入失败：文件格式错误');
+            }
+          };
+          reader.readAsText(file);
+        };
+        input.click();
+      }},
       { label: '← 返回', w: 56, action: () => { this.save(); this.onBack && this.onBack(); } },
     ];
     for (const f of fns) {
@@ -685,6 +718,8 @@ export class MapEditor {
       { label: '💾 保存', w: 66, color: '#3498db', bg: 'rgba(52,152,219,0.25)' },
       { label: '📄 新建', w: 60, color: '#9b59b6', bg: 'rgba(155,89,182,0.2)' },
       { label: '清空', w: 46, color: '#e74c3c', bg: 'rgba(231,76,60,0.2)' },
+      { label: '📤 导出', w: 66, color: '#f39c12', bg: 'rgba(243,156,18,0.2)' },
+      { label: '📥 导入', w: 66, color: '#1abc9c', bg: 'rgba(26,188,156,0.2)' },
       { label: '← 返回', w: 56, color: '#aaa', bg: 'rgba(255,255,255,0.08)' },
     ];
     for (const f of fns) {

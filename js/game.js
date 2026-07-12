@@ -148,6 +148,71 @@ export class Game {
               this.editor.loadMap(map);
               this.state = STATE.EDITOR;
             }
+          } else if (mapBtn.action === 'exportAll') {
+            const maps = MapEditor.getAllMaps();
+            if (maps.length === 0) {
+              alert('没有可导出的地图！');
+              return;
+            }
+            const data = JSON.stringify(maps, null, 2);
+            const blob = new Blob([data], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `park-master-maps-${new Date().toISOString().slice(0, 10)}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+            alert(`已导出 ${maps.length} 个地图！`);
+          } else if (mapBtn.action === 'import') {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = '.json';
+            input.multiple = true;
+            input.onchange = (e) => {
+              const files = Array.from(e.target.files);
+              if (files.length === 0) return;
+
+              let importCount = 0;
+              let errorCount = 0;
+
+              const processFile = (file) => {
+                return new Promise((resolve) => {
+                  const reader = new FileReader();
+                  reader.onload = (ev) => {
+                    try {
+                      const data = JSON.parse(ev.target.result);
+                      const mapsToImport = Array.isArray(data) ? data : [data];
+                      const existingMaps = MapEditor.getAllMaps();
+
+                      for (const mapData of mapsToImport) {
+                        // 确保有必要的字段
+                        if (!mapData.name) mapData.name = '导入地图';
+                        if (!mapData.id) mapData.id = Date.now() + Math.random();
+                        mapData.savedAt = new Date().toISOString();
+                        existingMaps.push(mapData);
+                        importCount++;
+                      }
+
+                      localStorage.setItem('carpark_custom_maps', JSON.stringify(existingMaps));
+                      resolve();
+                    } catch (err) {
+                      errorCount++;
+                      resolve();
+                    }
+                  };
+                  reader.readAsText(file);
+                });
+              };
+
+              Promise.all(files.map(processFile)).then(() => {
+                if (importCount > 0) {
+                  alert(`成功导入 ${importCount} 个地图！${errorCount > 0 ? `\n${errorCount} 个文件解析失败` : ''}`);
+                } else {
+                  alert('导入失败：没有有效的地图数据');
+                }
+              });
+            };
+            input.click();
           }
         }
         if (R.hitTestButton(cx, cy, R._backButton)) this.state = STATE.MENU;

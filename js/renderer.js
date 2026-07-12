@@ -598,6 +598,39 @@ export class Renderer {
     ctx.fillText('+ 新建地图', newBtnX + newBtnW / 2, newBtnY + 16);
     this._customMapButtons.push({ x: newBtnX, y: newBtnY, w: newBtnW, h: 32, action: 'new' });
 
+    // 批量导入/导出按钮
+    const batchBtnW = 100;
+    const batchBtnY = 65;
+    const batchGap = 10;
+
+    // 导出全部按钮
+    const exportBtnX = newBtnX + newBtnW + batchGap;
+    ctx.fillStyle = 'rgba(243, 156, 18, 0.2)';
+    ctx.strokeStyle = '#f39c12';
+    ctx.lineWidth = 1.5;
+    this._roundRect(ctx, exportBtnX, batchBtnY, batchBtnW, 32, 6);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#f39c12';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('📤 导出全部', exportBtnX + batchBtnW / 2, batchBtnY + 16);
+    this._customMapButtons.push({ x: exportBtnX, y: batchBtnY, w: batchBtnW, h: 32, action: 'exportAll' });
+
+    // 导入按钮
+    const importBtnX = exportBtnX + batchBtnW + batchGap;
+    ctx.fillStyle = 'rgba(26, 188, 156, 0.2)';
+    ctx.strokeStyle = '#1abc9c';
+    ctx.lineWidth = 1.5;
+    this._roundRect(ctx, importBtnX, batchBtnY, batchBtnW, 32, 6);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#1abc9c';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('📥 导入', importBtnX + batchBtnW / 2, batchBtnY + 16);
+    this._customMapButtons.push({ x: importBtnX, y: batchBtnY, w: batchBtnW, h: 32, action: 'import' });
+
     const listStartY = 110;
 
     if (maps.length === 0) {
