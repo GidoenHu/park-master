@@ -1,17 +1,23 @@
-// Canvas 渲染器
+// Canvas 渲染器 — 仪表盘美学
 // 7 层绘制：地面 → 车位线 → 墙壁 → 已停车辆 → 玩家车辆 → 目标高亮 → HUD
 
 import { CAR_CONFIG } from './car.js';
+import { TOKENS } from './design-tokens.js';
+import { roundRect, hitTestButton } from './ui-helpers.js';
 
 const DEG2RAD = Math.PI / 180;
+const T = TOKENS;
 
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.time = 0;
-    this.cw = canvas.width;   // CSS 像素宽（由 resize 更新）
-    this.ch = canvas.height;  // CSS 像素高
+    this.cw = canvas.width;
+    this.ch = canvas.height;
+    this.mouseX = -1;
+    this.mouseY = -1;
+    this._hoverAlpha = {};
   }
 
   resize(cssW, cssH) {
@@ -19,96 +25,220 @@ export class Renderer {
     this.ch = cssH;
   }
 
+  updateMouse(mx, my) {
+    this.mouseX = mx;
+    this.mouseY = my;
+  }
+
+  getLayout() {
+    const base = T.responsive.base;
+    const scale = Math.max(T.responsive.minScale, Math.min(1, this.cw / base));
+    return {
+      scale,
+      fs: (b) => Math.max(10, Math.round(b * scale)),       // fontSize
+      sz: (b) => Math.round(b * scale),                      // size
+      btnW: T.button.width * scale,
+      btnH: T.button.height * scale,
+      btnGap: T.button.gap * scale,
+      cardResultW: T.card.resultW * scale,
+      cardResultH: T.card.resultH * scale,
+      cardPauseW: T.card.pauseW * scale,
+      cardPauseH: T.card.pauseH * scale,
+      hudH: T.hud.height * scale,
+      helpH: T.hud.helpHeight * scale,
+      mmW: T.hud.minimapW * scale,
+    };
+  }
+
+  // ---- 基础绘制 ----
+
   clear() {
     const ctx = this.ctx;
-    ctx.fillStyle = '#1a1a2e';
+    const grad = ctx.createLinearGradient(0, 0, 0, this.ch);
+    grad.addColorStop(0, T.surface.deep);
+    grad.addColorStop(0.5, T.surface.base);
+    grad.addColorStop(1, T.surface.deep);
+    ctx.fillStyle = grad;
     ctx.fillRect(0, 0, this.cw, this.ch);
   }
 
-  // 绘制地面
-  drawGround(mapW, mapH) {
-    const ctx = this.ctx;
+  // 仪表盘风格按钮
+  _btn(ctx, x, y, w, h, text, color, opts = {}) {
+    const id = opts.id || text;
+    const hover = opts.hover || false;
+    const fs = opts.fs || 16;
+    const r = opts.r || T.radius.md;
 
-    // 停车场底色
-    ctx.fillStyle = '#2c3e50';
-    ctx.fillRect(0, 0, mapW, mapH);
+    // hover 动画
+    let prog = this._hoverAlpha[id] || 0;
+    prog = hover
+      ? Math.min(1, prog + T.anim.hoverSpeed)
+      : Math.max(0, prog - T.anim.unhoverSpeed);
+    this._hoverAlpha[id] = prog;
 
-    // 网格线
-    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
-    ctx.lineWidth = 1;
-    const gridSize = 40;
-    for (let x = 0; x <= mapW; x += gridSize) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, mapH);
-      ctx.stroke();
+    const a = T.button.normalAlpha + (T.button.hoverAlpha - T.button.normalAlpha) * prog;
+
+    // 光晕
+    if (prog > 0.1) {
+      ctx.save();
+      ctx.shadowColor = color;
+      ctx.shadowBlur = T.button.glowBlur * prog;
+      ctx.fillStyle = 'transparent';
+      roundRect(ctx, x, y, w, h, r);
+      ctx.fill();
+      ctx.restore();
     }
-    for (let y = 0; y <= mapH; y += gridSize) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(mapW, y);
-      ctx.stroke();
+
+    // 渐变填充（无描边）
+    const grad = ctx.createLinearGradient(x, y, x, y + h);
+    grad.addColorStop(0, rgba(color, a * 1.3));
+    grad.addColorStop(1, rgba(color, a * 0.5));
+    ctx.fillStyle = grad;
+    roundRect(ctx, x, y, w, h, r);
+    ctx.fill();
+
+    // 文字
+    ctx.fillStyle = T.text.primary;
+    ctx.font = T.font.h3(fs);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + w / 2, y + h / 2);
+
+    return { x, y, w, h, action: opts.action };
+  }
+
+  // 卡片（带阴影 + 顶边高光）
+  _card(ctx, x, y, w, h) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.5)';
+    ctx.shadowBlur = T.card.shadowBlur;
+    ctx.shadowOffsetY = 4;
+    ctx.fillStyle = rgba(T.surface.raised, T.card.bgAlpha);
+    roundRect(ctx, x, y, w, h, T.card.radius);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = rgba(T.accent.blue, T.card.borderAlpha);
+    ctx.lineWidth = 1;
+    roundRect(ctx, x, y, w, h, T.card.radius);
+    ctx.stroke();
+
+    // 顶边高光
+    ctx.save();
+    ctx.beginPath();
+    roundRect(ctx, x, y, w, h, T.card.radius);
+    ctx.clip();
+    const hl = ctx.createLinearGradient(x, y, x, y + 1.5);
+    hl.addColorStop(0, 'rgba(255,255,255,0.06)');
+    hl.addColorStop(1, 'transparent');
+    ctx.fillStyle = hl;
+    ctx.fillRect(x, y, w, 1.5);
+    ctx.restore();
+  }
+
+  // 文字（可选阴影）
+  _txt(ctx, text, x, y, opts = {}) {
+    ctx.fillStyle = opts.color || T.text.primary;
+    ctx.font = opts.font || T.font.body();
+    ctx.textAlign = opts.align || 'center';
+    ctx.textBaseline = opts.baseline || 'middle';
+    if (opts.glow) {
+      ctx.save();
+      ctx.shadowColor = opts.glow;
+      ctx.shadowBlur = opts.glowBlur || 12;
+      ctx.fillText(text, x, y);
+      ctx.restore();
+    } else {
+      ctx.fillText(text, x, y);
     }
   }
 
-  // 绘制墙壁
+  _hover(x, y, w, h) {
+    return this.mouseX >= x && this.mouseX <= x + w &&
+           this.mouseY >= y && this.mouseY <= y + h;
+  }
+
+  // ---- 游戏世界 ----
+
+  drawGround(mapW, mapH) {
+    const ctx = this.ctx;
+    const grad = ctx.createLinearGradient(0, 0, 0, mapH);
+    grad.addColorStop(0, T.surface.ground);
+    grad.addColorStop(0.5, T.surface.groundAlt);
+    grad.addColorStop(1, T.surface.ground);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, mapW, mapH);
+
+    ctx.strokeStyle = T.world.gridLine;
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= mapW; x += 40) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, mapH); ctx.stroke();
+    }
+    for (let y = 0; y <= mapH; y += 40) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(mapW, y); ctx.stroke();
+    }
+  }
+
   drawWalls(walls) {
     const ctx = this.ctx;
     for (const w of walls) {
-      ctx.fillStyle = '#546e7a';
+      const grad = ctx.createLinearGradient(w.x, w.y, w.x, w.y + w.h);
+      grad.addColorStop(0, T.world.wallTop);
+      grad.addColorStop(1, T.world.wall);
+      ctx.fillStyle = grad;
       ctx.fillRect(w.x, w.y, w.w, w.h);
-      // 墙壁边缘高光
-      ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+      ctx.strokeStyle = T.world.wallHighlight;
       ctx.lineWidth = 1;
       ctx.strokeRect(w.x + 0.5, w.y + 0.5, w.w - 1, w.h - 1);
     }
   }
 
-  // 绘制停车位（非目标）
   drawParkingSpots(spots) {
     const ctx = this.ctx;
-    for (const spot of spots) {
-      if (spot.target) continue; // 目标位单独绘制
-
+    for (const s of spots) {
+      if (s.target) continue;
       ctx.save();
-      ctx.translate(spot.x + spot.w / 2, spot.y + spot.h / 2);
-      ctx.rotate((spot.angle || 0) * DEG2RAD);
-
-      ctx.strokeStyle = 'rgba(255,255,255,0.3)';
-      ctx.lineWidth = 2;
+      ctx.translate(s.x + s.w / 2, s.y + s.h / 2);
+      ctx.rotate((s.angle || 0) * DEG2RAD);
+      ctx.strokeStyle = T.world.spotOutline;
+      ctx.lineWidth = 1.5;
       ctx.setLineDash([6, 4]);
-      ctx.strokeRect(-spot.w / 2, -spot.h / 2, spot.w, spot.h);
+      ctx.strokeRect(-s.w / 2, -s.h / 2, s.w, s.h);
       ctx.setLineDash([]);
-
       ctx.restore();
     }
   }
 
-  // 绘制目标停车位（带脉冲高亮）
   drawTargetSpot(spot, time) {
     if (!spot) return;
     const ctx = this.ctx;
-
-    const pulse = 0.3 + 0.2 * Math.sin(time * 3);
+    const p = 0.3 + 0.2 * Math.sin(time * T.anim.pulseSpeed);
 
     ctx.save();
     ctx.translate(spot.x + spot.w / 2, spot.y + spot.h / 2);
     ctx.rotate((spot.angle || 0) * DEG2RAD);
 
-    // 半透明绿色填充
-    ctx.fillStyle = `rgba(46, 204, 113, ${pulse * 0.4})`;
+    // 外层光晕
+    ctx.shadowColor = T.accent.green;
+    ctx.shadowBlur = 10 * p;
+    ctx.fillStyle = rgba(T.accent.green, p * 0.12);
+    ctx.fillRect(-spot.w / 2 - 3, -spot.h / 2 - 3, spot.w + 6, spot.h + 6);
+    ctx.shadowBlur = 0;
+
+    // 填充
+    ctx.fillStyle = rgba(T.accent.green, p * 0.2);
     ctx.fillRect(-spot.w / 2, -spot.h / 2, spot.w, spot.h);
 
-    // 绿色边框
-    ctx.strokeStyle = `rgba(46, 204, 113, ${0.6 + pulse * 0.4})`;
-    ctx.lineWidth = 2.5;
+    // 边框
+    ctx.strokeStyle = rgba(T.accent.green, 0.4 + p * 0.4);
+    ctx.lineWidth = 2;
     ctx.setLineDash([8, 4]);
     ctx.strokeRect(-spot.w / 2, -spot.h / 2, spot.w, spot.h);
     ctx.setLineDash([]);
 
-    // 车位中心 P 标志
-    ctx.fillStyle = `rgba(46, 204, 113, ${0.5 + pulse * 0.3})`;
-    ctx.font = 'bold 14px sans-serif';
+    // P 标志
+    ctx.fillStyle = rgba(T.accent.green, 0.5 + p * 0.3);
+    ctx.font = T.font.bodyBold(14);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('P', 0, 0);
@@ -116,842 +246,700 @@ export class Renderer {
     ctx.restore();
   }
 
-  // 绘制已停车辆
   drawParkedCar(car) {
     const ctx = this.ctx;
-
     ctx.save();
     ctx.translate(car.x + car.w / 2, car.y + car.h / 2);
     ctx.rotate((car.angle || 0) * DEG2RAD);
 
-    // 车身
-    ctx.fillStyle = car.color || '#7f8c8d';
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillRect(-car.w / 2 + 2, -car.h / 2 + 2, car.w, car.h);
+    ctx.fillStyle = car.color || T.world.parked;
     ctx.fillRect(-car.w / 2, -car.h / 2, car.w, car.h);
-
-    // 车窗
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
     ctx.fillRect(-car.w / 2 + 4, -car.h / 2 + 3, car.w - 8, car.h - 6);
-
-    // 车身边框
-    ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
     ctx.lineWidth = 1;
     ctx.strokeRect(-car.w / 2, -car.h / 2, car.w, car.h);
-
     ctx.restore();
   }
 
-  // 绘制玩家车辆（带轮胎转向指示）
   drawPlayerCar(car, time) {
     const ctx = this.ctx;
     const C = CAR_CONFIG;
-
-    const hw = C.width / 2;
-    const hl = C.length / 2;
-    const tw = C.tireWidth;
-    const tl = C.tireLength;
-
-    // 轮胎位置（相对于车身中心）
-    // 前轮在车头方向 1/3 处，后轮在车尾方向 1/3 处
-    const frontAxle = hl * 0.35;   // 前轴距中心的距离
-    const rearAxle = -hl * 0.35;   // 后轴距中心的距离
-    const tireOffset = hw + tw / 2 + 1; // 轮胎外侧偏移
+    const hw = C.width / 2, hl = C.length / 2;
+    const tw = C.tireWidth, tl = C.tireLength;
+    const fAxle = hl * 0.35, rAxle = -hl * 0.35;
+    const tOff = hw + tw / 2 + 1;
 
     ctx.save();
     ctx.translate(car.x, car.y);
     ctx.rotate(car.heading);
 
-    // ---- 轮胎（先画，被车身覆盖一部分）----
+    // 轮胎
+    this._tire(ctx, rAxle, -tOff, tw, tl, 0);
+    this._tire(ctx, rAxle, tOff, tw, tl, 0);
+    this._tire(ctx, fAxle, -tOff, tw, tl, car.steerAngle);
+    this._tire(ctx, fAxle, tOff, tw, tl, car.steerAngle);
 
-    // 后轮（固定不转）
-    this._drawTire(ctx, rearAxle, -tireOffset, tw, tl, 0);
-    this._drawTire(ctx, rearAxle, tireOffset, tw, tl, 0);
-
-    // 前轮（随方向盘转动）
-    const sa = car.steerAngle;
-    this._drawTire(ctx, frontAxle, -tireOffset, tw, tl, sa);
-    this._drawTire(ctx, frontAxle, tireOffset, tw, tl, sa);
-
-    // ---- 车身阴影 ----
-    ctx.fillStyle = 'rgba(0,0,0,0.25)';
-    this._roundRect(ctx, -hl + 2, -hw + 2, C.length, C.width, 4);
+    // 车身阴影
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    this._carBody(ctx, hl, hw, 3);
     ctx.fill();
 
-    // ---- 车身主体 ----
-    const bodyColor = car.collisionTimer > 0 ? '#e74c3c' : '#3498db';
-    ctx.fillStyle = bodyColor;
-    this._roundRect(ctx, -hl, -hw, C.length, C.width, 4);
+    // 车身（渐变 + 拟真轮廓）
+    const bc = car.collisionTimer > 0 ? T.world.playerHit : T.world.player;
+    const bg = ctx.createLinearGradient(-hl, -hw, -hl, hw);
+    bg.addColorStop(0, lighten(bc, 20));
+    bg.addColorStop(0.5, bc);
+    bg.addColorStop(1, darken(bc, 20));
+    ctx.fillStyle = bg;
+    this._carBody(ctx, hl, hw, 0);
     ctx.fill();
 
-    // 车身边框
-    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
-    ctx.lineWidth = 1;
-    this._roundRect(ctx, -hl, -hw, C.length, C.width, 4);
-    ctx.stroke();
-
-    // ---- 车窗 ----
-    ctx.fillStyle = 'rgba(135, 206, 250, 0.4)';
-    this._roundRect(ctx, -hl + 10, -hw + 4, C.length - 22, C.width - 8, 2);
-    ctx.fill();
-
-    // 车窗分隔线
-    ctx.strokeStyle = 'rgba(0,0,0,0.2)';
-    ctx.lineWidth = 1;
+    // 车窗（梯形，前窄后宽）
+    ctx.fillStyle = T.world.window;
     ctx.beginPath();
-    ctx.moveTo(0, -hw + 4);
-    ctx.lineTo(0, hw - 4);
-    ctx.stroke();
+    const wOff = 4, fOff = 12, rOff = 8;
+    ctx.moveTo(-hl + rOff, -hw + wOff);
+    ctx.lineTo(hl - fOff, -hw + wOff + 2);
+    ctx.lineTo(hl - fOff, hw - wOff - 2);
+    ctx.lineTo(-hl + rOff, hw - wOff);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+    ctx.beginPath();
+    ctx.moveTo(0, -hw + 4); ctx.lineTo(0, hw - 4); ctx.stroke();
 
-    // ---- 前灯 ----
-    ctx.fillStyle = '#f1c40f';
+    // 前灯
+    ctx.fillStyle = T.world.headlight;
+    ctx.shadowColor = T.world.headlight;
+    ctx.shadowBlur = 4;
     ctx.beginPath();
     ctx.arc(hl - 3, -hw + 4, 3, 0, Math.PI * 2);
     ctx.arc(hl - 3, hw - 4, 3, 0, Math.PI * 2);
     ctx.fill();
+    ctx.shadowBlur = 0;
 
-    // ---- 尾灯 ----
-    ctx.fillStyle = car.brakeApplied ? '#ff4444' : '#c0392b';
+    // 尾灯
+    ctx.fillStyle = car.brakeApplied ? T.world.taillightBrake : T.world.taillight;
     ctx.beginPath();
     ctx.arc(-hl + 3, -hw + 4, 3, 0, Math.PI * 2);
     ctx.arc(-hl + 3, hw - 4, 3, 0, Math.PI * 2);
     ctx.fill();
-
-    // 刹车灯高亮
     if (car.brakeApplied) {
-      ctx.fillStyle = 'rgba(255, 68, 68, 0.4)';
+      ctx.fillStyle = 'rgba(255,23,68,0.4)';
       ctx.beginPath();
       ctx.arc(-hl + 3, -hw + 4, 6, 0, Math.PI * 2);
       ctx.arc(-hl + 3, hw - 4, 6, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // ---- 转向灯 ----
-    if (car.turnSignal !== 0) {
-      const blink = Math.sin(time * 10) > 0;
-      if (blink) {
-        ctx.fillStyle = '#f39c12';
-        const ySide = car.turnSignal > 0 ? hw : -hw;
-        ctx.beginPath();
-        ctx.arc(hl - 5, ySide, 3, 0, Math.PI * 2);
-        ctx.arc(-hl + 5, ySide, 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    // 转向灯
+    if (car.turnSignal !== 0 && Math.sin(time * T.anim.blinkSpeed) > 0) {
+      ctx.fillStyle = T.accent.amber;
+      const ys = car.turnSignal > 0 ? hw : -hw;
+      ctx.beginPath();
+      ctx.arc(hl - 5, ys, 3, 0, Math.PI * 2);
+      ctx.arc(-hl + 5, ys, 3, 0, Math.PI * 2);
+      ctx.fill();
     }
 
-    // ---- 车顶方向标识 ----
-    // 三角箭头指向车头方向
-    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    // 车顶方向箭头
+    ctx.fillStyle = 'rgba(255,255,255,0.4)';
     ctx.beginPath();
-    ctx.moveTo(8, 0);
-    ctx.lineTo(-4, -5);
-    ctx.lineTo(-4, 5);
-    ctx.closePath();
+    ctx.moveTo(8, 0); ctx.lineTo(-4, -5); ctx.lineTo(-4, 5); ctx.closePath();
     ctx.fill();
 
     ctx.restore();
   }
 
-  // 绘制单个轮胎
-  _drawTire(ctx, x, y, w, l, angle) {
+  // 拟真车身轮廓（前窄后宽，带轮眉弧线）
+  _carBody(ctx, hl, hw, offset) {
+    const o = offset;
+    const frontTaper = 3;   // 前部收窄量
+    const rearTaper = 1;    // 后部微收
+    const r = 6;            // 圆角半径
+
+    ctx.beginPath();
+    // 从右后方开始，顺时针
+    ctx.moveTo(-hl + rearTaper + r + o, hw + o);
+    // 右侧后段
+    ctx.lineTo(hl - frontTaper - r - o, hw + o - 1);
+    // 右前角（收窄）
+    ctx.quadraticCurveTo(hl + o, hw + o - 1, hl + o - 1, hw - frontTaper + o);
+    // 前面
+    ctx.lineTo(hl + o - 1, -hw + frontTaper - o);
+    // 左前角
+    ctx.quadraticCurveTo(hl + o, -hw - o + 1, hl - frontTaper - r - o, -hw - o + 1);
+    // 左侧后段
+    ctx.lineTo(-hl + rearTaper + r + o, -hw - o);
+    // 左后角
+    ctx.quadraticCurveTo(-hl - o, -hw - o, -hl - o, -hw + rearTaper + r - o);
+    // 后面
+    ctx.lineTo(-hl - o, hw - rearTaper - r + o);
+    // 右后角
+    ctx.quadraticCurveTo(-hl - o, hw + o, -hl + rearTaper + r + o, hw + o);
+    ctx.closePath();
+  }
+
+  _tire(ctx, x, y, w, l, angle) {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-
-    // 轮胎主体
-    ctx.fillStyle = '#2c3e50';
-    ctx.fillRect(-l / 2, -w / 2, l, w);
-
-    // 轮胎纹理（中间线条）
-    ctx.strokeStyle = '#1a252f';
+    // 轮胎轮廓（与地面形成对比）
+    ctx.strokeStyle = T.world.tireOutline;
+    ctx.lineWidth = 1.5;
+    roundRect(ctx, -l / 2, -w / 2, l, w, 1.5);
+    ctx.stroke();
+    // 轮胎填充
+    ctx.fillStyle = T.world.tire;
+    roundRect(ctx, -l / 2, -w / 2, l, w, 1.5);
+    ctx.fill();
+    // 轮胎纹理
+    ctx.strokeStyle = T.world.tireDark;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(-l / 2 + 2, 0);
-    ctx.lineTo(l / 2 - 2, 0);
-    ctx.stroke();
-
+    ctx.moveTo(-l / 2 + 2, 0); ctx.lineTo(l / 2 - 2, 0); ctx.stroke();
     ctx.restore();
   }
 
-  // 绘制 HUD（挡位、计时、碰撞、速度）
-  drawHUD(car, gameState) {
+  // ---- HUD（仪表盘风格）----
+
+  drawHUD(car, gs) {
     const ctx = this.ctx;
     const cw = this.cw;
+    const L = this.getLayout();
+    const h = L.hudH;
+    const mid = h / 2;
 
-    // 顶部信息栏背景
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(0, 0, cw, 44);
+    // HUD 背景
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, rgba(T.surface.deep, 0.95));
+    bg.addColorStop(1, rgba(T.surface.deep, 0.7));
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, cw, h);
+    ctx.strokeStyle = rgba(T.accent.blue, 0.1);
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, h); ctx.lineTo(cw, h); ctx.stroke();
 
-    ctx.font = 'bold 15px sans-serif';
     ctx.textBaseline = 'middle';
 
-    // 挡位（左侧）
-    const gearColor = car.gear === 'D' ? '#2ecc71' : '#e74c3c';
-    ctx.fillStyle = gearColor;
+    // ── 左栏：挡位 + 碰撞 ──
+    const gColor = car.gear === 'D' ? T.accent.green : T.accent.red;
+    const gGlow = car.gear === 'D' ? T.accent.greenGlow : T.accent.redGlow;
+    ctx.fillStyle = gGlow;
+    roundRect(ctx, T.space.sm, (h - T.hud.gearLabelH) / 2, T.hud.gearLabelW, T.hud.gearLabelH, T.radius.sm);
+    ctx.fill();
+    ctx.fillStyle = gColor;
+    ctx.font = T.font.bodyBold(L.fs(13));
+    ctx.textAlign = 'center';
+    ctx.fillText(`${car.gear}`, T.space.sm + T.hud.gearLabelW / 2, mid);
+
+    ctx.fillStyle = car.collisions > 0 ? T.accent.red : T.text.secondary;
+    ctx.font = T.font.body(L.fs(13));
     ctx.textAlign = 'left';
-    ctx.fillText(`${car.gear}挡`, 15, 22);
+    ctx.fillText(`碰撞 ${car.collisions}`, 50, mid);
 
-    // 碰撞次数
-    ctx.fillStyle = car.collisions > 0 ? '#e74c3c' : '#ecf0f1';
-    ctx.fillText(`碰撞: ${car.collisions}`, 80, 22);
-
-    // 计时（居中）
-    if (gameState.timeLimit > 0) {
-      const elapsed = gameState.elapsed;
-      const remaining = Math.max(0, gameState.timeLimit - elapsed);
-      const min = Math.floor(remaining / 60);
-      const sec = Math.floor(remaining % 60);
-      ctx.fillStyle = remaining < 10 ? '#e74c3c' : '#ecf0f1';
+    // ── 中栏：计时 ──
+    if (gs.timeLimit > 0) {
+      const rem = Math.max(0, gs.timeLimit - gs.elapsed);
+      const m = Math.floor(rem / 60);
+      const s = Math.floor(rem % 60);
+      const low = rem < 10;
+      if (low) {
+        ctx.fillStyle = T.accent.redGlow;
+        roundRect(ctx, cw / 2 - 48, (h - 24) / 2, 96, 24, T.radius.sm);
+        ctx.fill();
+      }
+      ctx.fillStyle = low ? T.accent.red : T.text.primary;
+      ctx.font = T.font.bodyBold(L.fs(16));
       ctx.textAlign = 'center';
-      ctx.fillText(`⏱ ${min}:${sec.toString().padStart(2, '0')}`, cw / 2, 22);
+      ctx.fillText(`⏱ ${m}:${s.toString().padStart(2, '0')}`, cw / 2, mid);
     }
 
-    // 暂停按钮（右上角）
-    const pauseBtnW = 50;
-    const pauseBtnH = 28;
-    const pauseBtnX = cw - pauseBtnW - 10;
-    const pauseBtnY = 8;
-    ctx.fillStyle = 'rgba(255,255,255,0.1)';
-    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
-    ctx.lineWidth = 1;
-    this._roundRect(ctx, pauseBtnX, pauseBtnY, pauseBtnW, pauseBtnH, 4);
-    ctx.fill(); ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.7)';
-    ctx.font = '13px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('⏸', pauseBtnX + pauseBtnW / 2, pauseBtnY + pauseBtnH / 2);
-    this._pauseHudBtn = { x: pauseBtnX, y: pauseBtnY, w: pauseBtnW, h: pauseBtnH };
-
-    // 速度指示（右侧，暂停按钮左边）
-    const speedKmh = Math.abs(Math.round(car.speed * 0.36));
-    ctx.fillStyle = '#ecf0f1';
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`${speedKmh} km/h`, pauseBtnX - 10, 22);
-
-    // 方向盘角度指示条
-    const barX = cw - 180;
-    const barY = 38;
-    const barW = 100;
-    const barH = 4;
-    ctx.fillStyle = 'rgba(255,255,255,0.15)';
-    ctx.fillRect(barX, barY, barW, barH);
-    // 指针
-    const ptrX = barX + barW / 2 + car.steerWheel * (barW / 2);
-    ctx.fillStyle = Math.abs(car.steerWheel) > 0.7 ? '#e74c3c' : '#f39c12';
-    ctx.fillRect(ptrX - 2, barY - 2, 4, barH + 4);
-
-    // 底部操作提示
-    ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    ctx.fillRect(0, this.ch - 30, cw, 30);
+    // ── 右栏：速度 + 暂停 ──
+    const pbW = T.hud.pauseBtnW, pbH = T.hud.pauseBtnH;
+    const pbX = cw - pbW - T.space.sm;
+    const pbY = (h - pbH) / 2;
+    const pH = this._hover(pbX, pbY, pbW, pbH);
+    ctx.fillStyle = pH ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.05)';
+    roundRect(ctx, pbX, pbY, pbW, pbH, T.radius.sm);
+    ctx.fill();
     ctx.fillStyle = 'rgba(255,255,255,0.6)';
-    ctx.font = '12px sans-serif';
+    ctx.font = T.font.bodySm(L.fs(12));
     ctx.textAlign = 'center';
-    ctx.fillText('W/↑前进  S/↓后退  A/← D/→转向  Shift刹车  Space换挡  R重置', cw / 2, this.ch - 15);
+    ctx.fillText('⏸', pbX + pbW / 2, pbY + pbH / 2);
+    this._pauseHudBtn = { x: pbX, y: pbY, w: pbW, h: pbH };
+
+    const spd = Math.abs(Math.round(car.speed * 0.36));
+    ctx.fillStyle = T.text.primary;
+    ctx.textAlign = 'right';
+    ctx.font = T.font.bodyBold(L.fs(14));
+    ctx.fillText(`${spd} km/h`, pbX - T.space.md, mid);
+
+    // 方向盘指示条
+    const barW = L.sz(80), barX = pbX - T.space.lg - barW - 10;
+    const barY = h - 6, barH = 3;
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    roundRect(ctx, barX, barY, barW, barH, 1.5);
+    ctx.fill();
+    const ptr = barX + barW / 2 + car.steerWheel * (barW / 2);
+    ctx.fillStyle = Math.abs(car.steerWheel) > 0.7 ? T.accent.red : T.accent.amber;
+    roundRect(ctx, ptr - 2, barY - 1, 4, barH + 2, 1.5);
+    ctx.fill();
+
+    // ── 底部提示 ──
+    const helpH = L.helpH;
+    ctx.fillStyle = rgba(T.surface.deep, 0.6);
+    ctx.fillRect(0, this.ch - helpH, cw, helpH);
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.font = T.font.caption(L.fs(11));
+    ctx.textAlign = 'center';
+    ctx.fillText('W/↑前进  S/↓后退  A/← D/→转向  Shift刹车  Space换挡  R重置', cw / 2, this.ch - helpH / 2);
   }
 
-  // 绘制虚拟摇杆（移动端）
-  drawTouchControls(inputManager) {
-    if (!inputManager.isMobile) return;
+  drawTouchControls(im) {
+    if (!im.isMobile) return;
     const ctx = this.ctx;
-    const cw = this.cw;
     const ch = this.ch;
+    ctx.globalAlpha = 0.3;
 
-    ctx.globalAlpha = 0.25;
-
-    // 左侧摇杆底座
     ctx.strokeStyle = '#fff';
     ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(80, ch - 100, 50, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.beginPath(); ctx.arc(80, ch - 100, 50, 0, Math.PI * 2); ctx.stroke();
 
-    // 摇杆位置
-    const js = inputManager._joystick;
+    const js = im._joystick;
     if (js.active) {
-      const dx = js.x - js.startX;
-      const dy = js.y - js.startY;
+      const dx = js.x - js.startX, dy = js.y - js.startY;
       const dist = Math.min(40, Math.sqrt(dx * dx + dy * dy));
-      const angle = Math.atan2(dy, dx);
+      const a = Math.atan2(dy, dx);
       ctx.fillStyle = '#fff';
-      ctx.beginPath();
-      ctx.arc(80 + Math.cos(angle) * dist, ch - 100 + Math.sin(angle) * dist, 18, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(80 + Math.cos(a) * dist, ch - 100 + Math.sin(a) * dist, 18, 0, Math.PI * 2); ctx.fill();
     } else {
       ctx.fillStyle = '#fff';
-      ctx.beginPath();
-      ctx.arc(80, ch - 100, 18, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(80, ch - 100, 18, 0, Math.PI * 2); ctx.fill();
     }
 
-    // 右侧前进/后退按钮
-    const btnX = cw - 80;
-    // 前进
-    ctx.fillStyle = inputManager._forwardActive ? '#2ecc71' : '#fff';
-    ctx.beginPath();
-    ctx.arc(btnX, ch - 160, 35, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#000';
-    ctx.font = 'bold 14px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('前进', btnX, ch - 160);
+    const bx = this.cw - 80;
+    ctx.fillStyle = im._forwardActive ? T.accent.green : '#fff';
+    ctx.beginPath(); ctx.arc(bx, ch - 160, 35, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#000'; ctx.font = T.font.bodyBold(14); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('前进', bx, ch - 160);
 
-    // 后退
-    ctx.fillStyle = inputManager._backwardActive ? '#e74c3c' : '#fff';
-    ctx.beginPath();
-    ctx.arc(btnX, ch - 70, 35, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillStyle = im._backwardActive ? T.accent.red : '#fff';
+    ctx.beginPath(); ctx.arc(bx, ch - 70, 35, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#000';
-    ctx.fillText('后退', btnX, ch - 70);
-
+    ctx.fillText('后退', bx, ch - 70);
     ctx.globalAlpha = 1;
   }
 
-  // 绘制小地图
   drawMinimap(mapW, mapH, car, walls, spots) {
     const ctx = this.ctx;
-    const cw = this.cw;
-    const mmW = 120;
-    const mmH = mmW * (mapH / mapW);
-    const mmX = cw - mmW - 10;
-    const mmY = 50;
-    const scaleX = mmW / mapW;
-    const scaleY = mmH / mapH;
+    const L = this.getLayout();
+    const mmW = L.mmW, mmH = mmW * (mapH / mapW);
+    const mmX = this.cw - mmW - T.hud.minimapGap;
+    const mmY = T.hud.minimapTop;
+    const sx = mmW / mapW, sy = mmH / mapH;
 
-    // 背景
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(mmX - 2, mmY - 2, mmW + 4, mmH + 4);
+    ctx.fillStyle = rgba(T.surface.deep, 0.8);
+    roundRect(ctx, mmX - 3, mmY - 3, mmW + 6, mmH + 6, T.radius.sm);
+    ctx.fill();
+    ctx.strokeStyle = rgba(T.accent.blue, 0.15);
+    ctx.lineWidth = 1;
+    roundRect(ctx, mmX - 3, mmY - 3, mmW + 6, mmH + 6, T.radius.sm);
+    ctx.stroke();
 
-    ctx.fillStyle = '#2c3e50';
+    ctx.fillStyle = T.surface.ground;
     ctx.fillRect(mmX, mmY, mmW, mmH);
 
-    // 墙壁
-    ctx.fillStyle = '#546e7a';
+    ctx.fillStyle = T.world.wall;
     for (const w of walls) {
-      ctx.fillRect(mmX + w.x * scaleX, mmY + w.y * scaleY, Math.max(1, w.w * scaleX), Math.max(1, w.h * scaleY));
+      ctx.fillRect(mmX + w.x * sx, mmY + w.y * sy, Math.max(1, w.w * sx), Math.max(1, w.h * sy));
     }
-
-    // 目标车位
     for (const s of spots) {
       if (s.target) {
-        ctx.fillStyle = 'rgba(46, 204, 113, 0.6)';
-        ctx.fillRect(mmX + s.x * scaleX, mmY + s.y * scaleY, s.w * scaleX, s.h * scaleY);
+        ctx.fillStyle = rgba(T.accent.green, 0.5);
+        ctx.fillRect(mmX + s.x * sx, mmY + s.y * sy, s.w * sx, s.h * sy);
       }
     }
 
-    // 玩家
-    ctx.fillStyle = '#3498db';
-    ctx.beginPath();
-    ctx.arc(mmX + car.x * scaleX, mmY + car.y * scaleY, 3, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillStyle = T.world.player;
+    ctx.shadowColor = T.world.player;
+    ctx.shadowBlur = 4;
+    ctx.beginPath(); ctx.arc(mmX + car.x * sx, mmY + car.y * sy, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
   }
 
-  // 绘制菜单画面
+  // ---- 菜单界面 ----
+
   drawMenu() {
     const ctx = this.ctx;
-    const cw = this.cw;
-    const ch = this.ch;
+    const cw = this.cw, ch = this.ch;
+    const L = this.getLayout();
+    this.clear();
 
-    // 背景
-    ctx.fillStyle = '#1a1a2e';
-    ctx.fillRect(0, 0, cw, ch);
+    // 装饰光圈
+    const g1 = ctx.createRadialGradient(cw * 0.3, ch * 0.25, 0, cw * 0.3, ch * 0.25, cw * 0.5);
+    g1.addColorStop(0, rgba(T.accent.blue, 0.04));
+    g1.addColorStop(1, 'transparent');
+    ctx.fillStyle = g1; ctx.fillRect(0, 0, cw, ch);
+
+    const g2 = ctx.createRadialGradient(cw * 0.7, ch * 0.75, 0, cw * 0.7, ch * 0.75, cw * 0.4);
+    g2.addColorStop(0, rgba(T.accent.green, 0.025));
+    g2.addColorStop(1, 'transparent');
+    ctx.fillStyle = g2; ctx.fillRect(0, 0, cw, ch);
 
     // 标题
-    ctx.fillStyle = '#ecf0f1';
-    ctx.font = 'bold 48px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('🚗 模拟停车', cw / 2, ch * 0.25);
+    this._txt(ctx, '🚗 模拟停车', cw / 2, ch * 0.20, {
+      font: T.font.display(L.fs(52)),
+      glow: T.accent.blueGlow, glowBlur: 24,
+    });
+    this._txt(ctx, '体验真实停车场景', cw / 2, ch * 0.29, {
+      color: T.text.secondary, font: T.font.body(L.fs(15)),
+    });
 
-    ctx.font = '18px sans-serif';
-    ctx.fillStyle = '#95a5a6';
-    ctx.fillText('体验真实停车场景', cw / 2, ch * 0.33);
-
-    // 菜单按钮
-    const buttons = [
-      { text: '开始游戏', y: 0.40 },
-      { text: '自由练习', y: 0.52 },
+    // 按钮（统一蓝色）
+    const btnColor = T.button.color;
+    const btns = [
+      { text: '开始游戏', y: 0.42 },
+      { text: '自由练习', y: 0.53 },
       { text: '自定义关卡', y: 0.64 },
-      { text: '操作说明', y: 0.76 },
+      { text: '操作说明', y: 0.75 },
     ];
-
     this._menuButtons = [];
-    for (const btn of buttons) {
-      const bx = cw / 2 - 100;
-      const by = ch * btn.y - 22;
-      const bw = 200;
-      const bh = 44;
-
-      ctx.fillStyle = 'rgba(52, 152, 219, 0.15)';
-      ctx.strokeStyle = '#3498db';
-      ctx.lineWidth = 2;
-      this._roundRect(ctx, bx, by, bw, bh, 8);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#ecf0f1';
-      ctx.font = 'bold 18px sans-serif';
-      ctx.fillText(btn.text, cw / 2, ch * btn.y);
-
-      this._menuButtons.push({ x: bx, y: by, w: bw, h: bh, action: btn.text });
+    for (const b of btns) {
+      const bx = (cw - L.btnW) / 2;
+      const by = ch * b.y - L.btnH / 2;
+      const hit = this._btn(ctx, bx, by, L.btnW, L.btnH, b.text, btnColor, {
+        fs: L.fs(17), action: b.text, hover: this._hover(bx, by, L.btnW, L.btnH), id: b.text,
+      });
+      this._menuButtons.push(hit);
     }
+
+    this._txt(ctx, '键盘 WASD / 方向键操控 · 手机支持触屏', cw / 2, ch * 0.90, {
+      color: T.text.muted, font: T.font.caption(L.fs(11)),
+    });
   }
 
-  // 绘制关卡选择画面
-  drawLevelSelect(levels, unlockedLevel) {
+  drawLevelSelect(levels, unlocked) {
     const ctx = this.ctx;
-    const cw = this.cw;
-    const ch = this.ch;
+    const cw = this.cw, ch = this.ch;
+    const L = this.getLayout();
+    this.clear();
 
-    ctx.fillStyle = '#1a1a2e';
-    ctx.fillRect(0, 0, cw, ch);
-
-    ctx.fillStyle = '#ecf0f1';
-    ctx.font = 'bold 32px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('选择关卡', cw / 2, 50);
+    this._txt(ctx, '选择关卡', cw / 2, L.sz(50), {
+      font: T.font.h1(L.fs(32)),
+      glow: T.accent.blueGlow, glowBlur: 12,
+    });
 
     this._levelButtons = [];
-    const cols = 4;
-    const btnW = 140;
-    const btnH = 80;
-    const gap = 16;
-    const startX = (cw - (cols * btnW + (cols - 1) * gap)) / 2;
+    const cols = Math.min(4, Math.floor((cw - L.sz(40)) / (L.sz(140) + L.sz(16))));
+    const bw = L.sz(140), bh = L.sz(90), gap = L.sz(16);
+    const grid = gridLayout(cw, L.sz(90), cols, bw, bh, gap, levels.length);
 
     for (let i = 0; i < levels.length; i++) {
-      const level = levels[i];
-      const col = i % cols;
-      const row = Math.floor(i / cols);
-      const bx = startX + col * (btnW + gap);
-      const by = 100 + row * (btnH + gap);
-      const locked = level.id > unlockedLevel;
+      const lv = levels[i];
+      const { x, y } = grid[i];
+      const locked = lv.id > unlocked;
+      const hov = !locked && this._hover(x, y, bw, bh);
 
-      // 按钮背景
-      ctx.fillStyle = locked ? 'rgba(100,100,100,0.3)' : 'rgba(52, 152, 219, 0.15)';
-      ctx.strokeStyle = locked ? '#555' : '#3498db';
-      ctx.lineWidth = 2;
-      this._roundRect(ctx, bx, by, btnW, btnH, 8);
+      ctx.fillStyle = locked ? 'rgba(50,60,70,0.35)' : rgba(T.accent.blue, hov ? 0.28 : 0.1);
+      roundRect(ctx, x, y, bw, bh, T.radius.md);
       ctx.fill();
-      ctx.stroke();
 
-      // 关卡编号
-      ctx.fillStyle = locked ? '#555' : '#3498db';
-      ctx.font = 'bold 24px sans-serif';
-      ctx.fillText(locked ? '🔒' : `${level.id}`, bx + btnW / 2, by + 25);
+      ctx.fillStyle = locked ? T.text.muted : T.accent.blue;
+      ctx.font = T.font.h1(L.fs(26));
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(locked ? '🔒' : `${lv.id}`, x + bw / 2, y + bh * 0.35);
 
-      // 关卡名称
-      ctx.fillStyle = locked ? '#555' : '#ecf0f1';
-      ctx.font = '14px sans-serif';
-      ctx.fillText(locked ? '未解锁' : level.name, bx + btnW / 2, by + 55);
+      ctx.fillStyle = locked ? T.text.muted : T.text.primary;
+      ctx.font = T.font.body(L.fs(12));
+      ctx.fillText(locked ? '未解锁' : lv.name, x + bw / 2, y + bh * 0.7);
 
-      if (!locked) {
-        this._levelButtons.push({ x: bx, y: by, w: btnW, h: btnH, levelId: level.id });
-      }
+      if (!locked) this._levelButtons.push({ x, y, w: bw, h: bh, levelId: lv.id });
     }
 
-    // 返回按钮
-    const backX = cw / 2 - 60;
-    const backY = ch - 60;
-    ctx.fillStyle = 'rgba(231, 76, 60, 0.15)';
-    ctx.strokeStyle = '#e74c3c';
-    ctx.lineWidth = 2;
-    this._roundRect(ctx, backX, backY, 120, 40, 8);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ecf0f1';
-    ctx.font = 'bold 16px sans-serif';
-    ctx.fillText('返回', cw / 2, backY + 20);
-    this._backButton = { x: backX, y: backY, w: 120, h: 40 };
+    const bW = L.sz(120), bH = L.sz(42);
+    const bX = (cw - bW) / 2, bY = ch - L.sz(60);
+    this._backButton = this._btn(ctx, bX, bY, bW, bH, '返回', T.button.color, {
+      fs: L.fs(15), action: 'back', hover: this._hover(bX, bY, bW, bH), id: 'lv_back',
+    });
   }
 
-  // 绘制自定义关卡列表
   drawCustomMaps(maps) {
     const ctx = this.ctx;
-    const cw = this.cw;
-    const ch = this.ch;
+    const cw = this.cw, ch = this.ch;
+    const L = this.getLayout();
+    this.clear();
 
-    ctx.fillStyle = '#1a1a2e';
-    ctx.fillRect(0, 0, cw, ch);
-
-    ctx.fillStyle = '#ecf0f1';
-    ctx.font = 'bold 28px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('自定义关卡', cw / 2, 40);
+    this._txt(ctx, '自定义关卡', cw / 2, L.sz(40), {
+      font: T.font.h1(L.fs(28)),
+      glow: T.accent.blueGlow, glowBlur: 12,
+    });
 
     this._customMapButtons = [];
+    const opH = L.sz(34), opY = L.sz(68), opGap = L.sz(10);
 
-    // 新建地图按钮
-    const newBtnW = 140;
-    const newBtnX = (cw - newBtnW) / 2;
-    const newBtnY = 65;
-    ctx.fillStyle = 'rgba(46, 204, 113, 0.2)';
-    ctx.strokeStyle = '#2ecc71';
-    ctx.lineWidth = 1.5;
-    this._roundRect(ctx, newBtnX, newBtnY, newBtnW, 32, 6);
-    ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#2ecc71';
-    ctx.font = 'bold 14px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('+ 新建地图', newBtnX + newBtnW / 2, newBtnY + 16);
-    this._customMapButtons.push({ x: newBtnX, y: newBtnY, w: newBtnW, h: 32, action: 'new' });
+    const bc = T.button.color;
+    const nW = L.sz(140), nX = (cw - nW) / 2;
+    this._customMapButtons.push(
+      this._btn(ctx, nX, opY, nW, opH, '+ 新建地图', bc, {
+        fs: L.fs(14), action: 'new', hover: this._hover(nX, opY, nW, opH), id: 'cm_new',
+      })
+    );
 
-    // 批量导入/导出按钮
-    const batchBtnW = 100;
-    const batchBtnY = 65;
-    const batchGap = 10;
+    const eW = L.sz(100), eX = nX + nW + opGap;
+    this._customMapButtons.push(
+      this._btn(ctx, eX, opY, eW, opH, '📤 导出全部', bc, {
+        fs: L.fs(12), action: 'exportAll', hover: this._hover(eX, opY, eW, opH), id: 'cm_exp',
+      })
+    );
 
-    // 导出全部按钮
-    const exportBtnX = newBtnX + newBtnW + batchGap;
-    ctx.fillStyle = 'rgba(243, 156, 18, 0.2)';
-    ctx.strokeStyle = '#f39c12';
-    ctx.lineWidth = 1.5;
-    this._roundRect(ctx, exportBtnX, batchBtnY, batchBtnW, 32, 6);
-    ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#f39c12';
-    ctx.font = 'bold 13px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('📤 导出全部', exportBtnX + batchBtnW / 2, batchBtnY + 16);
-    this._customMapButtons.push({ x: exportBtnX, y: batchBtnY, w: batchBtnW, h: 32, action: 'exportAll' });
+    const iX = eX + eW + opGap;
+    this._customMapButtons.push(
+      this._btn(ctx, iX, opY, eW, opH, '📥 导入', bc, {
+        fs: L.fs(12), action: 'import', hover: this._hover(iX, opY, eW, opH), id: 'cm_imp',
+      })
+    );
 
-    // 导入按钮
-    const importBtnX = exportBtnX + batchBtnW + batchGap;
-    ctx.fillStyle = 'rgba(26, 188, 156, 0.2)';
-    ctx.strokeStyle = '#1abc9c';
-    ctx.lineWidth = 1.5;
-    this._roundRect(ctx, importBtnX, batchBtnY, batchBtnW, 32, 6);
-    ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#1abc9c';
-    ctx.font = 'bold 13px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('📥 导入', importBtnX + batchBtnW / 2, batchBtnY + 16);
-    this._customMapButtons.push({ x: importBtnX, y: batchBtnY, w: batchBtnW, h: 32, action: 'import' });
-
-    const listStartY = 110;
-
+    const listY = L.sz(115);
     if (maps.length === 0) {
-      ctx.fillStyle = '#7f8c8d';
-      ctx.font = '15px sans-serif';
-      ctx.fillText('还没有保存的地图，点击上方创建', cw / 2, listStartY + 40);
+      this._txt(ctx, '还没有保存的地图，点击上方创建', cw / 2, listY + L.sz(40), {
+        color: T.text.muted, font: T.font.body(L.fs(14)),
+      });
     } else {
-      const itemH = 60;
-      const maxW = 500;
-      const startX = (cw - maxW) / 2;
+      const iH = L.sz(64), maxW = Math.min(L.sz(520), cw - L.sz(40));
+      const sX = (cw - maxW) / 2;
 
       for (let i = 0; i < maps.length; i++) {
         const m = maps[i];
-        const iy = listStartY + i * (itemH + 8);
+        const iy = listY + i * (iH + T.space.sm);
+        const hov = this._hover(sX, iy, maxW, iH);
 
-        // 背景
-        ctx.fillStyle = 'rgba(52, 152, 219, 0.1)';
-        ctx.strokeStyle = '#3498db';
-        ctx.lineWidth = 1.5;
-        this._roundRect(ctx, startX, iy, maxW, itemH, 8);
-        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = rgba(T.accent.blue, hov ? 0.1 : 0.05);
+        roundRect(ctx, sX, iy, maxW, iH, T.radius.md);
+        ctx.fill();
 
-        // 名称
-        ctx.fillStyle = '#ecf0f1';
-        ctx.font = 'bold 16px sans-serif';
-        ctx.textAlign = 'left';
-        ctx.fillText(m.name || '未命名', startX + 15, iy + 20);
+        this._txt(ctx, m.name || '未命名', sX + T.space.md, iy + iH * 0.35, {
+          font: T.font.bodyBold(L.fs(14)), align: 'left',
+        });
 
-        // 信息
-        ctx.fillStyle = '#7f8c8d';
-        ctx.font = '12px sans-serif';
-        const elemCount = (m.walls?.length || 0) + (m.parkedCars?.length || 0) + (m.cones?.length || 0);
-        ctx.fillText(`${m.mapWidth}×${m.mapHeight}  元素:${elemCount}  车位:${m.parkingSpots?.length || 0}`, startX + 15, iy + 42);
+        const ec = (m.walls?.length || 0) + (m.parkedCars?.length || 0) + (m.cones?.length || 0);
+        this._txt(ctx, `${m.mapWidth}×${m.mapHeight}  元素:${ec}  车位:${m.parkingSpots?.length || 0}`, sX + T.space.md, iy + iH * 0.7, {
+          color: T.text.muted, font: T.font.caption(L.fs(11)), align: 'left',
+        });
 
-        // 按钮
-        const btnY = iy + 12;
-        const btnH = 36;
-        const btns = [
-          { label: '▶ 玩', action: 'play', color: '#2ecc71', bx: startX + maxW - 230 },
-          { label: '✏ 编辑', action: 'edit', color: '#3498db', bx: startX + maxW - 165 },
-          { label: '🗑', action: 'delete', color: '#e74c3c', bx: startX + maxW - 85 },
+        const bY = iy + (iH - L.sz(34)) / 2, bH = L.sz(34);
+        const abtns = [
+          { label: '▶ 玩', action: 'play', bx: sX + maxW - L.sz(230) },
+          { label: '✏ 编辑', action: 'edit', bx: sX + maxW - L.sz(165) },
+          { label: '🗑', action: 'delete', bx: sX + maxW - L.sz(85) },
         ];
-
-        for (const b of btns) {
-          const bw = b.action === 'delete' ? 40 : 65;
-          ctx.fillStyle = b.bg || 'rgba(255,255,255,0.05)';
-          ctx.strokeStyle = b.color;
-          ctx.lineWidth = 1;
-          this._roundRect(ctx, b.bx, btnY, bw, btnH, 5);
-          ctx.fill(); ctx.stroke();
-          ctx.fillStyle = '#ecf0f1';
-          ctx.font = '13px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText(b.label, b.bx + bw / 2, btnY + btnH / 2);
-
+        for (const b of abtns) {
+          const bW = b.action === 'delete' ? L.sz(40) : L.sz(65);
+          const bh = this._hover(b.bx, bY, bW, bH);
+          ctx.fillStyle = rgba(T.button.color, bh ? 0.22 : 0.08);
+          roundRect(ctx, b.bx, bY, bW, bH, T.radius.sm);
+          ctx.fill();
+          this._txt(ctx, b.label, b.bx + bW / 2, bY + bH / 2, {
+            font: T.font.bodySm(L.fs(12)),
+          });
           this._customMapButtons.push({
-            x: b.bx, y: btnY, w: bw, h: btnH,
-            action: b.action, mapId: m.id, name: m.name,
-            levelData: this._mapToLevel(m),
+            x: b.bx, y: bY, w: bW, h: bH, action: b.action,
+            mapId: m.id, name: m.name, levelData: this._mapToLevel(m),
           });
         }
       }
     }
 
-    // 返回按钮
-    const backX = cw / 2 - 60;
-    const backY = ch - 60;
-    ctx.fillStyle = 'rgba(231, 76, 60, 0.15)';
-    ctx.strokeStyle = '#e74c3c';
-    ctx.lineWidth = 2;
-    this._roundRect(ctx, backX, backY, 120, 40, 8);
-    ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#ecf0f1';
-    ctx.font = 'bold 16px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('返回', cw / 2, backY + 20);
-    this._backButton = { x: backX, y: backY, w: 120, h: 40 };
+    const bW = L.sz(120), bH = L.sz(42);
+    const bX = (cw - bW) / 2, bY = ch - L.sz(60);
+    this._backButton = this._btn(ctx, bX, bY, bW, bH, '返回', T.button.color, {
+      fs: L.fs(15), action: 'back', hover: this._hover(bX, bY, bW, bH), id: 'cm_back',
+    });
   }
 
-  // 地图数据转关卡格式
   _mapToLevel(m) {
     return {
-      id: 99,
-      name: m.name || '自定义地图',
-      description: '自定义地图',
-      hint: '',
+      id: 99, name: m.name || '自定义地图', description: '自定义地图', hint: '',
       map: { width: m.mapWidth || 700, height: m.mapHeight || 550 },
       walls: (m.walls || []).map(w => ({ x: w.x, y: w.y, w: w.w, h: w.h })),
-      parkedCars: (m.parkedCars || []).map(c => ({
-        x: c.x, y: c.y, w: c.w, h: c.h, angle: c.angle,
-        color: c.color, pushable: c.pushable,
-      })),
-      parkingSpots: (m.parkingSpots || []).map(s => ({
-        x: s.x, y: s.y, w: s.w, h: s.h, angle: s.angle, target: s.target,
-      })),
+      parkedCars: (m.parkedCars || []).map(c => ({ x: c.x, y: c.y, w: c.w, h: c.h, angle: c.angle, color: c.color, pushable: c.pushable })),
+      parkingSpots: (m.parkingSpots || []).map(s => ({ x: s.x, y: s.y, w: s.w, h: s.h, angle: s.angle, target: s.target })),
       cones: (m.cones || []).map(c => ({ x: c.x, y: c.y, radius: c.radius })),
       player: m.playerStart || { x: 100, y: 100, angle: 0 },
-      timeLimit: 0,
-      starThresholds: { three: 0, two: 0 },
-      maxCollisions: 999,
+      timeLimit: 0, starThresholds: { three: 0, two: 0 }, maxCollisions: 999,
       features: (m.parkedCars || []).some(c => c.pushable) ? ['pushable-cars'] : [],
     };
   }
 
-  // 绘制结算画面
   drawResult(result, isCustom = false) {
     const ctx = this.ctx;
-    const cw = this.cw;
-    const ch = this.ch;
+    const cw = this.cw, ch = this.ch;
+    const L = this.getLayout();
 
-    // 半透明遮罩
-    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+    ctx.fillStyle = T.surface.overlay;
     ctx.fillRect(0, 0, cw, ch);
 
-    // 结果卡片
-    const cardW = 320;
-    const cardH = 310;
-    const cx = (cw - cardW) / 2;
-    const cy = (ch - cardH) / 2;
+    const cW = L.cardResultW, cH = L.cardResultH;
+    const cx = (cw - cW) / 2, cy = (ch - cH) / 2;
+    this._card(ctx, cx, cy, cW, cH);
 
-    ctx.fillStyle = '#1a1a2e';
-    ctx.strokeStyle = '#3498db';
-    ctx.lineWidth = 2;
-    this._roundRect(ctx, cx, cy, cardW, cardH, 12);
-    ctx.fill();
-    ctx.stroke();
+    const titleColor = result.success ? T.accent.green : T.accent.red;
+    this._txt(ctx, result.success ? '🎉 停车成功！' : '💥 停车失败', cw / 2, cy + L.sz(45), {
+      font: T.font.h2(L.fs(28)), color: titleColor,
+      glow: result.success ? T.accent.greenGlow : T.accent.redGlow, glowBlur: 16,
+    });
 
-    // 标题
-    ctx.fillStyle = result.success ? '#2ecc71' : '#e74c3c';
-    ctx.font = 'bold 28px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(result.success ? '🎉 停车成功！' : '💥 停车失败', cw / 2, cy + 40);
-
-    // 星级
     if (result.success) {
       const stars = '⭐'.repeat(result.stars) + '☆'.repeat(3 - result.stars);
-      ctx.font = 'bold 32px sans-serif';
-      ctx.fillText(stars, cw / 2, cy + 85);
+      this._txt(ctx, stars, cw / 2, cy + L.sz(90), {
+        font: T.font.h1(L.fs(32)), glow: 'rgba(255,215,0,0.25)', glowBlur: 10,
+      });
     }
 
-    // 详情
-    ctx.font = '16px sans-serif';
-    ctx.fillStyle = '#bdc3c7';
-    ctx.fillText(`用时: ${result.time.toFixed(1)} 秒`, cw / 2, cy + 130);
-    ctx.fillText(`碰撞: ${result.collisions} 次`, cw / 2, cy + 155);
+    this._txt(ctx, `用时: ${result.time.toFixed(1)} 秒`, cw / 2, cy + L.sz(135), {
+      color: T.text.secondary, font: T.font.body(L.fs(14)),
+    });
+    this._txt(ctx, `碰撞: ${result.collisions} 次`, cw / 2, cy + L.sz(160), {
+      color: T.text.secondary, font: T.font.body(L.fs(14)),
+    });
 
     if (!result.success && result.reason) {
-      ctx.fillStyle = '#e74c3c';
-      ctx.fillText(result.reason, cw / 2, cy + 185);
+      this._txt(ctx, result.reason, cw / 2, cy + L.sz(190), {
+        color: T.accent.red, font: T.font.body(L.fs(14)),
+      });
     }
 
-    // 按钮（三个，横向排列）
     this._resultButtons = [];
-    const btnW = 88;
-    const btnGap = 8;
-    const totalW = btnW * 3 + btnGap * 2;
-    const btnStartX = (cw - totalW) / 2;
-    const btnY = cy + cardH - 55;
+    const bW = L.sz(T.button.smallW), bH = L.sz(T.button.smallH), bGap = L.sz(10);
+    const total = bW * 3 + bGap * 2;
+    const bSX = (cw - total) / 2, bY = cy + cH - L.sz(60);
 
-    ctx.font = 'bold 13px sans-serif';
-    ctx.textBaseline = 'middle';
-
-    const btnDefs = [
-      { label: '重玩', action: 'retry', color: '#3498db', bg: 'rgba(52,152,219,0.2)' },
-      { label: (result.success && !isCustom) ? '下一关' : '返回', action: (result.success && !isCustom) ? 'next' : 'back', color: '#2ecc71', bg: 'rgba(46,204,113,0.2)' },
-      { label: '主菜单', action: 'quit', color: '#e67e22', bg: 'rgba(230,126,34,0.2)' },
+    const bc = T.button.color;
+    const defs = [
+      { label: '重玩', action: 'retry', color: bc },
+      { label: (result.success && !isCustom) ? '下一关' : '返回', action: (result.success && !isCustom) ? 'next' : 'back', color: bc },
+      { label: '主菜单', action: 'quit', color: bc },
     ];
-
-    for (let i = 0; i < btnDefs.length; i++) {
-      const b = btnDefs[i];
-      const bx = btnStartX + i * (btnW + btnGap);
-      ctx.fillStyle = b.bg;
-      ctx.strokeStyle = b.color;
-      ctx.lineWidth = 1.5;
-      this._roundRect(ctx, bx, btnY, btnW, 34, 6);
-      ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#ecf0f1';
-      ctx.textAlign = 'center';
-      ctx.fillText(b.label, bx + btnW / 2, btnY + 17);
-      this._resultButtons.push({ x: bx, y: btnY, w: btnW, h: 34, action: b.action });
+    for (let i = 0; i < defs.length; i++) {
+      const d = defs[i];
+      const bx = bSX + i * (bW + bGap);
+      this._resultButtons.push(
+        this._btn(ctx, bx, bY, bW, bH, d.label, d.color, {
+          fs: L.fs(13), action: d.action, hover: this._hover(bx, bY, bW, bH), id: `res_${d.action}`,
+        })
+      );
     }
   }
 
-  // 绘制操作说明
   drawHelp() {
     const ctx = this.ctx;
-    const cw = this.cw;
-    const ch = this.ch;
+    const cw = this.cw, ch = this.ch;
+    const L = this.getLayout();
+    this.clear();
 
-    ctx.fillStyle = '#1a1a2e';
-    ctx.fillRect(0, 0, cw, ch);
-
-    ctx.fillStyle = '#ecf0f1';
-    ctx.font = 'bold 28px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('操作说明', cw / 2, 50);
+    this._txt(ctx, '操作说明', cw / 2, L.sz(50), {
+      font: T.font.h1(L.fs(30)), glow: T.accent.blueGlow, glowBlur: 12,
+    });
 
     const lines = [
-      ['↑ / W', '油门前进'],
-      ['↓ / S', '刹车'],
-      ['← → / A D', '左右转向'],
-      ['Shift', '切换 D/R 挡'],
-      ['R', '重置当前关卡'],
-      ['ESC', '暂停'],
-      ['', ''],
-      ['移动端', '左侧摇杆转向，右侧按钮油门刹车'],
-      ['', ''],
-      ['目标', '把车停入绿色高亮车位'],
-      ['提示', '慢速操控，善用倒车'],
+      ['↑ / W', '油门前进'], ['↓ / S', '刹车'], ['← → / A D', '左右转向'],
+      ['Shift', '切换 D/R 挡'], ['R', '重置当前关卡'], ['ESC', '暂停'],
+      ['', ''], ['移动端', '左侧摇杆转向，右侧按钮油门刹车'],
+      ['', ''], ['目标', '把车停入绿色高亮车位'], ['提示', '慢速操控，善用倒车'],
     ];
 
-    ctx.font = '15px sans-serif';
-    ctx.textAlign = 'left';
-    let y = 110;
+    let y = L.sz(110);
     for (const [key, desc] of lines) {
-      if (key === '') { y += 8; continue; }
-      ctx.fillStyle = '#3498db';
-      ctx.fillText(key, cw / 2 - 140, y);
-      ctx.fillStyle = '#ecf0f1';
-      ctx.fillText(desc, cw / 2 - 20, y);
-      y += 28;
+      if (!key) { y += L.sz(10); continue; }
+      this._txt(ctx, key, cw / 2 - L.sz(130), y, {
+        color: T.accent.blue, font: T.font.bodyBold(L.fs(14)), align: 'left',
+      });
+      this._txt(ctx, desc, cw / 2 - L.sz(10), y, {
+        font: T.font.body(L.fs(14)), align: 'left',
+      });
+      y += L.sz(30);
     }
 
-    // 返回按钮
-    const backX = cw / 2 - 60;
-    const backY = ch - 60;
-    ctx.fillStyle = 'rgba(231, 76, 60, 0.15)';
-    ctx.strokeStyle = '#e74c3c';
-    ctx.lineWidth = 2;
-    this._roundRect(ctx, backX, backY, 120, 40, 8);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ecf0f1';
-    ctx.font = 'bold 16px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('返回', cw / 2, backY + 20);
-    this._backButton = { x: backX, y: backY, w: 120, h: 40 };
+    const bW = L.sz(120), bH = L.sz(42);
+    const bX = (cw - bW) / 2, bY = ch - L.sz(60);
+    this._backButton = this._btn(ctx, bX, bY, bW, bH, '返回', T.button.color, {
+      fs: L.fs(15), action: 'back', hover: this._hover(bX, bY, bW, bH), id: 'help_back',
+    });
   }
 
-  // 绘制暂停画面（带按钮）
   drawPause() {
     const ctx = this.ctx;
-    const cw = this.cw;
-    const ch = this.ch;
+    const cw = this.cw, ch = this.ch;
+    const L = this.getLayout();
 
-    ctx.fillStyle = 'rgba(0,0,0,0.65)';
+    ctx.fillStyle = T.surface.overlay;
     ctx.fillRect(0, 0, cw, ch);
 
-    // 卡片
-    const cardW = 260;
-    const cardH = 240;
-    const cx = (cw - cardW) / 2;
-    const cy = (ch - cardH) / 2;
+    const cW = L.cardPauseW, cH = L.cardPauseH;
+    const cx = (cw - cW) / 2, cy = (ch - cH) / 2;
+    this._card(ctx, cx, cy, cW, cH);
 
-    ctx.fillStyle = '#1a1a2e';
-    ctx.strokeStyle = '#3498db';
-    ctx.lineWidth = 2;
-    this._roundRect(ctx, cx, cy, cardW, cardH, 12);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#ecf0f1';
-    ctx.font = 'bold 28px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('⏸ 暂停', cw / 2, cy + 40);
-
-    // 按钮
-    const btns = [
-      { label: '继续游戏', action: 'resume', color: '#2ecc71', bg: 'rgba(46,204,113,0.2)' },
-      { label: '重玩本关', action: 'retry', color: '#3498db', bg: 'rgba(52,152,219,0.2)' },
-      { label: '返回主菜单', action: 'quit', color: '#e74c3c', bg: 'rgba(231,76,60,0.2)' },
-    ];
+    this._txt(ctx, '⏸ 暂停', cw / 2, cy + L.sz(45), {
+      font: T.font.h2(L.fs(26)),
+    });
 
     this._pauseButtons = [];
-    const btnW = 200;
-    const btnH = 38;
-    const btnX = (cw - btnW) / 2;
-    let btnY = cy + 80;
+    const bW = L.sz(210), bH = L.sz(40);
+    const bX = (cw - bW) / 2;
+    let bY = cy + L.sz(85);
 
-    for (const b of btns) {
-      ctx.fillStyle = b.bg;
-      ctx.strokeStyle = b.color;
-      ctx.lineWidth = 1.5;
-      this._roundRect(ctx, btnX, btnY, btnW, btnH, 8);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#ecf0f1';
-      ctx.font = 'bold 16px sans-serif';
-      ctx.fillText(b.label, cw / 2, btnY + btnH / 2);
-      this._pauseButtons.push({ x: btnX, y: btnY, w: btnW, h: btnH, action: b.action });
-      btnY += btnH + 12;
+    const bc = T.button.color;
+    for (const d of [
+      { label: '继续游戏', action: 'resume', color: bc },
+      { label: '重玩本关', action: 'retry', color: bc },
+      { label: '返回主菜单', action: 'quit', color: bc },
+    ]) {
+      this._pauseButtons.push(
+        this._btn(ctx, bX, bY, bW, bH, d.label, d.color, {
+          fs: L.fs(15), action: d.action, hover: this._hover(bX, bY, bW, bH), id: `p_${d.action}`,
+        })
+      );
+      bY += bH + L.sz(12);
     }
   }
 
-  // 圆角矩形辅助
-  _roundRect(ctx, x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-    ctx.lineTo(x + w, y + h - r);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-    ctx.lineTo(x + r, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-    ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
-    ctx.closePath();
-  }
+  // 兼容旧接口
+  _roundRect(ctx, x, y, w, h, r) { roundRect(ctx, x, y, w, h, r); }
+  hitTestButton(mx, my, btns) { return hitTestButton(mx, my, btns); }
+}
 
-  // 检测点击按钮（支持数组或单个对象）
-  hitTestButton(mx, my, buttons) {
-    if (!buttons) return null;
-    const list = Array.isArray(buttons) ? buttons : [buttons];
-    for (const btn of list) {
-      if (mx >= btn.x && mx <= btn.x + btn.w && my >= btn.y && my <= btn.y + btn.h) {
-        return btn;
-      }
-    }
-    return null;
+// ---- 工具 ----
+
+function rgba(hex, a) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+function lighten(hex, pct) {
+  const r = Math.min(255, parseInt(hex.slice(1, 3), 16) + pct);
+  const g = Math.min(255, parseInt(hex.slice(3, 5), 16) + pct);
+  const b = Math.min(255, parseInt(hex.slice(5, 7), 16) + pct);
+  return `rgb(${r},${g},${b})`;
+}
+
+function darken(hex, pct) {
+  const r = Math.max(0, parseInt(hex.slice(1, 3), 16) - pct);
+  const g = Math.max(0, parseInt(hex.slice(3, 5), 16) - pct);
+  const b = Math.max(0, parseInt(hex.slice(5, 7), 16) - pct);
+  return `rgb(${r},${g},${b})`;
+}
+
+function gridLayout(cw, startY, cols, w, h, gap, count) {
+  const tw = cols * w + (cols - 1) * gap;
+  const sx = (cw - tw) / 2;
+  const items = [];
+  for (let i = 0; i < count; i++) {
+    items.push({ x: sx + (i % cols) * (w + gap), y: startY + Math.floor(i / cols) * (h + gap) });
   }
+  return items;
 }
